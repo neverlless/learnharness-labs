@@ -21,7 +21,7 @@ learnerConnect:
   - "sudo nft list ruleset"
 checks:
   - {id: reachable, check: cmd_succeeds,
-     cmd: {in: root, argv: [sh, -c, "python3 -c 'import urllib.request,sys; print(urllib.request.urlopen(sys.argv[1], timeout=3).read().decode())' http://$(hostname -I | cut -d' ' -f1):{{port}}/"]},
+     cmd: {in: root, argv: [sh, -c, "python3 -c 'import urllib.request,sys; print(urllib.request.urlopen(sys.argv[1], timeout=3).read().decode())' http://$(hostname -I | tr ' ' '\\n' | grep -m1 -v :):{{port}}/"]},
      stdoutContains: "lab-web ok", msg: "TCP {{port}} is still blocked (tested against the machine's own address)"}
   - {id: policy-drop, check: cmd_succeeds, cmd: {in: root, argv: [nft, list, chain, inet, filter, input]}, stdoutContains: "policy drop",
      msg: "The input chain must keep policy drop"}

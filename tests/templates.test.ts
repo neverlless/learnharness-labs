@@ -1,5 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { imageVars, loadTemplates, render, resolveParams } from "../src/spec/load.ts";
 import { evaluate, PRIMITIVES } from "../src/checks/primitives.ts";
 import type { Cmd } from "../src/types.ts";
@@ -53,5 +57,52 @@ test("every rendered check carries the fields its primitive needs", async () => 
       const o = await evaluate(spec, { run, probeImage: "busybox@sha256:x" }).catch((e: Error) => ({ ok: false, error: e.message }));
       assert.doesNotMatch(o.error ?? "", /missing field|missing cmd|must be in-cluster or host/, `${t.id}/${spec.id}`);
     }
+  }
+});
+
+const tpl = (id: string) => templates.get(id)!;
+const rendered = (id: string) => { const t = tpl(id); return render(t, { ...resolveParams(t, {}), ...imageVars(t), labId: "deadbeef", kubeconfig: "/k" }); };
+const sh = (script: string) => execFileSync("/bin/sh", ["-c", script], { encoding: "utf8" });
+
+test("compose-healthcheck accepts 127.0.0.1 or localhost in the fixed script", () => {
+  const argv = (rendered("compose-healthcheck").checks.find((c) => c.id === "script-probes-app") as { cmd: { argv: string[] } }).cmd.argv;
+  const dir = mkdtempSync(join(tmpdir(), "hc-"));
+  const probe = (body: string) => { writeFileSync(join(dir, "hc.sh"), body); try { execFileSync(argv[0]!, [...argv.slice(1, -1), join(dir, "hc.sh")]); return true; } catch { return false; } };
+  assert.equal(probe("wget -qO- http://127.0.0.1:8080/healthz\n"), true);
+  assert.equal(probe("wget -qO- http://localhost:8080/healthz\n"), true);
+  assert.equal(probe("wget -qO- http://127.0.0.1:80/health\n"), false);
+  assert.equal(probe("echo ok\n"), false);
+});
+
+test("k8s-taints-tolerations checks the toleration key only (operator Exists without effect is valid)", () => {
+  const c = rendered("k8s-taints-tolerations").checks.find((x) => x.id === "toleration") as Record<string, string>;
+  assert.equal(c.jsonpath, '{.spec.template.spec.tolerations[?(@.key=="dedicated")].key}');
+  assert.equal(c.expected, "dedicated");
+});
+
+test("nftables-allow-port probes the first IPv4 address from hostname -I", () => {
+  const script = (rendered("nftables-allow-port").checks.find((x) => x.id === "reachable") as { cmd: { argv: string[] } }).cmd.argv[2]!;
+  const pick = /\$\(hostname -I (\|[^)]*)\)/.exec(script)![1]!;
+  assert.equal(sh(`printf 'fd07:b51a::2 192.168.139.7 \\n' ${pick}`).trim(), "192.168.139.7");
+  assert.equal(sh(`printf '10.0.0.4 fd07::2 \\n' ${pick}`).trim(), "10.0.0.4");
+});
+
+test("k3d templates pre-pull busybox into the cluster during setup and wait for it", () => {
+  for (const t of templates.values()) {
+    if (t.runtime !== "k3d") continue;
+    const setup = render(t.setup, { ...resolveParams(t, {}), ...imageVars(t), labId: "deadbeef", kubeconfig: "/k" }).map((c) => ("kubectl" in c ? c.kubectl : []));
+    const busybox = t.images.find((i) => i.includes("busybox"))!;
+    const pulls = setup.filter((a) => a.includes("run") && a.includes(`--image=${busybox}`));
+    assert.ok(pulls.length > 0, `${t.id}: no pre-pull of ${busybox}`);
+    const names = pulls.map((a) => a[a.indexOf("run") + 1]!);
+    const waitIdx = setup.findIndex((a) => a.includes("wait") && a.includes("--for=jsonpath={.status.phase}=Succeeded") && names.every((n) => a.includes(`pod/${n}`)));
+    assert.ok(waitIdx >= 0, `${t.id}: pre-pull not awaited`);
+    assert.ok(setup.slice(waitIdx).some((a) => a.includes("delete") && names.every((n) => a.includes(n))), `${t.id}: pre-pull pod not deleted`);
+  }
+  const taints = render(tpl("k8s-taints-tolerations").setup, { taintValue: "batch", ...imageVars(tpl("k8s-taints-tolerations")), labId: "deadbeef", kubeconfig: "" });
+  const firstTaint = taints.findIndex((c) => "kubectl" in c && c.kubectl[0] === "taint");
+  for (const agent of ["agent-0", "agent-1"]) {
+    const i = taints.findIndex((c) => "kubectl" in c && c.kubectl.some((a) => a.includes(`"nodeName":"k3d-ll-deadbeef-${agent}"`)));
+    assert.ok(i >= 0 && i < firstTaint, `pre-pull on ${agent} before the taint`);
   }
 });

@@ -11,6 +11,11 @@ params:
 setup:
   - kubectl: [wait, --for=condition=Ready, node, --all, --timeout=100s]
   - kubectl: [create, ns, lab]
+  # pre-pull the worker image onto both agents before they are tainted, so the learner's fix is not waiting on a registry
+  - kubectl: [-n, lab, run, ll-pull-0, "--image={{images.0}}", --restart=Never, '--overrides={"apiVersion":"v1","spec":{"nodeName":"k3d-ll-{{labId}}-agent-0"}}', --command, --, "true"]
+  - kubectl: [-n, lab, run, ll-pull-1, "--image={{images.0}}", --restart=Never, '--overrides={"apiVersion":"v1","spec":{"nodeName":"k3d-ll-{{labId}}-agent-1"}}', --command, --, "true"]
+  - kubectl: [-n, lab, wait, "--for=jsonpath={.status.phase}=Succeeded", pod/ll-pull-0, pod/ll-pull-1, --timeout=110s]
+  - kubectl: [-n, lab, delete, pod, ll-pull-0, ll-pull-1]
   - kubectl: [label, node, "k3d-ll-{{labId}}-agent-0", "k3d-ll-{{labId}}-agent-1", "pool={{taintValue}}"]
   - kubectl: [taint, node, "k3d-ll-{{labId}}-agent-0", "k3d-ll-{{labId}}-agent-1", "dedicated={{taintValue}}:NoSchedule"]
   # replicas 0 first: the pod must never start before the nodeSelector is in place
@@ -28,7 +33,7 @@ learnerConnect:
   - "kubectl -n lab get pods -o wide"
 checks:
   - {id: toleration, check: jsonpath_equals, of: deploy/worker, ns: lab,
-     jsonpath: '{.spec.template.spec.tolerations[?(@.key=="dedicated")].effect}', expected: NoSchedule,
+     jsonpath: '{.spec.template.spec.tolerations[?(@.key=="dedicated")].key}', expected: dedicated,
      observe: {jsonpath: "{.spec.template.spec.tolerations}", of: deploy/worker},
      msg: "The pod template has no toleration for the dedicated taint"}
   - {id: node-selector, check: jsonpath_equals, of: deploy/worker, ns: lab,

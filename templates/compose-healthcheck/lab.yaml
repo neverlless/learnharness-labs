@@ -25,7 +25,7 @@ learnerConnect:
 checks:
   - {id: script-passes, check: cmd_succeeds, cmd: {in: web, argv: [sh, /etc/lab/healthcheck.sh]}, stdoutContains: ok,
      msg: "/etc/lab/healthcheck.sh still fails (or does not print the health endpoint's body)"}
-  - {id: script-probes-app, check: cmd_succeeds, cmd: {in: web, argv: [grep, -q, "127.0.0.1:8080/healthz", /etc/lab/healthcheck.sh]},
+  - {id: script-probes-app, check: cmd_succeeds, cmd: {in: web, argv: [grep, -Eq, '(127\.0\.0\.1|localhost):8080/healthz', /etc/lab/healthcheck.sh]},
      msg: "The script must probe the app's real health endpoint, not fake success"}
   - {id: reachable, check: http_probe, from: host, url: "http://127.0.0.1:{{port}}/healthz", contains: ok}
 hints:
