@@ -44,7 +44,7 @@ export function resolveParams(t: LabTemplate, given: Record<string, unknown>): R
   return out;
 }
 
-const imageVars = (t: LabTemplate): Vars => Object.fromEntries(t.images.map((im, i) => [`images.${i}`, im]));
+export const imageVars = (t: LabTemplate): Vars => Object.fromEntries(t.images.map((im, i) => [`images.${i}`, im]));
 
 export const renderTask = (t: LabTemplate, params: Vars): string => render(t.task, { ...params, ...imageVars(t) });
 
