@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "orbstack-labs",
+  "name": "OrbStack labs",
+  "version": "0.1.0",
+  "minAppVersion": "0.7.0",
+  "description": "Hands-on infrastructure labs (Docker, Kubernetes, Linux machines) run locally on OrbStack.",
+  "main": "main.js",
+  "backend": "backend.cjs",
+  "styles": "styles.css"
+}
