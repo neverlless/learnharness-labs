@@ -60,3 +60,25 @@ test("runtime-only vars in task or solution rejected at load", () => {
     assert.throws(() => loadTemplates(d), /unknown template variable/);
   }
 });
+
+const edited = (from: string, to: string) => {
+  const d = only("good");
+  const f = join(d, "good", "lab.yaml");
+  const src = readFileSync(f, "utf8");
+  assert.ok(src.includes(from), from);
+  writeFileSync(f, src.replace(from, to));
+  return d;
+};
+
+test("string params without enum rejected, naming the param", () => {
+  assert.throws(() => loadTemplates(edited("params:\n", "params:\n  ns: {type: string, default: lab}\n")), /param ns: string params need an enum/);
+  assert.equal(loadTemplates(edited("params:\n", "params:\n  ns: {type: string, enum: [lab, dev], default: lab}\n")).size, 1);
+});
+
+test("kubectl argv redirecting the cluster rejected", () => {
+  for (const arg of ["--kubeconfig=/Users/u/.kube/config", "--context", "--server=https://10.0.0.1:6443", "-s"]) {
+    assert.throws(() => loadTemplates(edited("- kubectl: [create, ns, lab]", `- kubectl: [create, ns, lab, "${arg}"]`)), new RegExp(`kubectl argument ${arg.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} is not allowed`));
+  }
+  assert.throws(() => loadTemplates(edited("--target-port=80]", "--target-port=80, --context=prod]")), /--context=prod is not allowed/);
+  assert.throws(() => loadTemplates(edited("check: k8s_api_ready}", "check: cmd_succeeds, cmd: {kubectl: [get, ns, -s, x]}}")), /-s is not allowed/);
+});

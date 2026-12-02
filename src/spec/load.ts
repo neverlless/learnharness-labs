@@ -80,6 +80,14 @@ function validate(dir: string, folder: string, knownChecks?: readonly string[]):
   const cmds: Cmd[] = [...t.setup, ...t.solution];
   if (t.runtime !== "k3d" && cmds.some((c) => "kubectl" in c)) errs.push(`kubectl commands require runtime k3d`);
   if (t.runtime !== "k3d" && t.runtimeOptions?.k8sVersion) errs.push(`k8sVersion requires runtime k3d`);
+  for (const [name, p] of Object.entries(t.params)) if (p.type === "string" && !p.enum) errs.push(`param ${name}: string params need an enum`);
+  const checkCmds = [...t.health, ...t.checks].map((c) => (c as { cmd?: unknown }).cmd).filter((c): c is Cmd => !!c && typeof c === "object");
+  for (const c of [...cmds, ...checkCmds]) {
+    if (!("kubectl" in c) || !Array.isArray(c.kubectl)) continue;
+    // the provider pins kubeconfig/context; a template must not redirect kubectl elsewhere
+    const bad = c.kubectl.find((a) => a === "-s" || /^--(kubeconfig|context|server)/.test(a));
+    if (bad) errs.push(`kubectl argument ${bad} is not allowed`);
+  }
   if (knownChecks) {
     for (const c of [...t.health, ...t.checks]) if (!knownChecks.includes(c.check)) errs.push(`unknown check "${c.check}" (${c.id})`);
   }
