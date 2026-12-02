@@ -1,0 +1,56 @@
+{
+ "messages": [
+  {
+   "id": "u1",
+   "role": "user",
+   "content": "hi",
+   "timestamp": 0
+  },
+  {
+   "id": "a1",
+   "role": "assistant",
+   "content": [
+    {
+     "type": "toolCall",
+     "id": "call-1",
+     "name": "labs_pose",
+     "arguments": {}
+    }
+   ],
+   "timestamp": 1
+  },
+  {
+   "id": "a1-ack",
+   "role": "toolResult",
+   "toolCallId": "call-1",
+   "toolName": "labs_pose",
+   "content": [
+    {
+     "type": "text",
+     "text": "Problem posed"
+    }
+   ],
+   "details": {
+    "pluginProblem": {
+     "protocolVersion": 1,
+     "problemId": "lab-1",
+     "pluginId": "orbstack-labs",
+     "typeId": "lab"
+    }
+   },
+   "isError": false,
+   "timestamp": 1
+  },
+  {
+   "id": "d1",
+   "role": "custom",
+   "customType": "problem-dismissed",
+   "content": "",
+   "display": true,
+   "details": {
+    "problemCallId": "call-1"
+   },
+   "timestamp": 3
+  }
+ ]
+}
