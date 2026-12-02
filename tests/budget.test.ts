@@ -53,6 +53,12 @@ test("measureUsage ci skips orb", async () => {
   assert.equal(u.usedMiB, Math.round(11.16 + 1228.8 + 0.5));
 });
 
+test("measureUsage non-ci without orb binary rejects", async () => {
+  const { ep } = fake("orbstack");
+  delete ep.bins.orb;
+  await assert.rejects(measureUsage(ep, tmpdir()), /orb binary/);
+});
+
 const S = DEFAULT_SETTINGS;
 test("admit", () => {
   const u = { usedMiB: 1000, capMiB: 8192, freeDiskGiB: 50 };

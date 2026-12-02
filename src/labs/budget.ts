@@ -29,13 +29,15 @@ export async function measureUsage(ep: Endpoint, home: string = os.homedir()): P
   if (st.code !== 0) throw new Error(`docker stats failed: ${st.stderr.trim()}`);
   let usedMiB = sumDockerStats(st.stdout);
   let capMiB: number;
-  if (ep.kind === "ci" || !ep.bins.orb) {
+  if (ep.kind === "ci") {
     capMiB = Math.floor(os.totalmem() / 1048576);
   } else {
-    const cfg = await ep.exec(ep.bins.orb, ["config", "get", "memory_mib"], { timeoutMs: T });
+    const orb = ep.bins.orb;
+    if (!orb) throw new Error("orb binary not available; cannot measure OrbStack memory cap");
+    const cfg = await ep.exec(orb, ["config", "get", "memory_mib"], { timeoutMs: T });
     capMiB = Number(cfg.stdout.trim());
     if (cfg.code !== 0 || !Number.isFinite(capMiB) || capMiB <= 0) throw new Error(`orb config get memory_mib failed: ${cfg.stderr.trim() || cfg.stdout.trim()}`);
-    const ls = await ep.exec(ep.bins.orb, ["list", "-f", "json"], { timeoutMs: T });
+    const ls = await ep.exec(orb, ["list", "-f", "json"], { timeoutMs: T });
     if (ls.code !== 0) throw new Error(`orb list failed: ${ls.stderr.trim()}`);
     usedMiB += sumRunningMachines(ls.stdout);
   }
