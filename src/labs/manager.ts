@@ -137,13 +137,20 @@ export class LabManager {
     await Promise.allSettled(stale.map((r) => this.teardown(r.labId)));
   }
 
-  /** Ledger ↔ runtimes: destroy unknown/stale owned objects, mark vanished labs gone, finish interrupted work, prune old records. */
-  async reconcile(chatExists: (chatId: string) => boolean | Promise<boolean>): Promise<void> {
+  /**
+   * Ledger ↔ runtimes: destroy unknown/stale owned objects, mark vanished labs gone, finish interrupted work, prune old records.
+   * `startup`: labs never outlive the app, so destroy every owned object and mark every live record gone.
+   */
+  async reconcile(chatExists: (chatId: string) => boolean | Promise<boolean>, opts: { startup?: boolean } = {}): Promise<void> {
     const busy = (id: string) => this.jobs.has(id) || this.downs.has(id);
     for (const kind of KINDS) {
       const provider = this.providerFor(kind);
       let owned: string[];
       try { owned = await provider.listOwned(this.deps.ep); } catch { continue; } // runtime unavailable: leave its labs alone
+      if (opts.startup) {
+        for (const id of owned) await provider.down(this.deps.ep, id).catch(() => {});
+        continue;
+      }
       for (const id of owned) {
         if (busy(id)) continue;
         const r = this.ledger.labs.find((x) => x.labId === id);
@@ -158,6 +165,7 @@ export class LabManager {
         else if (r.state !== "ready") await this.teardown(r.labId).catch(() => {});
       }
     }
+    if (opts.startup) for (const r of this.ledger.labs) if (isLive(r)) this.setState(r, "gone");
     const cutoff = this.now() - PRUNE_AFTER_MS;
     const before = this.ledger.labs.length;
     this.ledger.labs = this.ledger.labs.filter((r) => isLive(r) || r.lastActivityAt >= cutoff);

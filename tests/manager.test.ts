@@ -199,3 +199,26 @@ test("ledger survives restart and refuses newer versions", async () => {
   writeFileSync(join(s.dir, "ledger.json"), JSON.stringify({ version: 2, labs: [], pulledImages: [] }));
   assert.throws(() => s.mk(), /unsupported ledger version 2/);
 });
+
+test("startup reconcile destroys every owned lab and marks live records gone", async () => {
+  const s = setup({ owned: ["aaaaaaaa", "bbbbbbbb"] });
+  await s.m.ensure(req("p1"));
+  await settle(s.m);
+  const m2 = s.mk();
+  await m2.reconcile(() => true, { startup: true });
+  assert.deepEqual(s.calls.down, ["aaaaaaaa", "bbbbbbbb"]);
+  assert.equal(m2.list()[0]!.state, "gone");
+  assert.deepEqual(await m2.ensure(req("p1")), { state: "startable" });
+});
+
+test("startup reconcile turns a stale provisioning record into gone", async () => {
+  let open!: () => void;
+  const s = setup({ upGate: new Promise<void>((r) => { open = r; }) });
+  await s.m.ensure(req("p1")); // ledger now holds "provisioning"; simulate a restart before it finishes
+  const m2 = s.mk();
+  assert.equal(m2.list()[0]!.state, "provisioning");
+  await m2.reconcile(() => true, { startup: true });
+  assert.equal(m2.list()[0]!.state, "gone");
+  open();
+  await settle(s.m);
+});
