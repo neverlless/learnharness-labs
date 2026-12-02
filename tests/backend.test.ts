@@ -1,6 +1,6 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginBackendContext } from "learnharness-plugin-api";
@@ -11,7 +11,9 @@ import type { CheckReport, Endpoint, ExecResult, LabRecord } from "../src/types.
 const session = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/sessions/${n}.json`, import.meta.url), "utf8"));
 const IMAGE = "nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise<void>((r) => setImmediate(r)); };
-const res = (code = 0, stderr = ""): ExecResult => ({ code, stdout: "", stderr, timedOut: false, truncated: false });
+const res = (code = 0, stderr = "", stdout = ""): ExecResult => ({ code, stdout, stderr, timedOut: false, truncated: false });
+const IMAGE2 = "busybox@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const absent = (argv: readonly string[]) => (argv[2] === "image" ? res(1, "No such image") : res());
 
 const HANDLERS = ["labs.preflight", "labs.ensure", "labs.takeOver", "labs.reset", "labs.check", "labs.get", "labs.list",
   "labs.teardown", "labs.teardownAll", "labs.prepull", "labs.pruneImages", "settings.get", "settings.save"];
@@ -42,13 +44,18 @@ function fakeManager(labs: LabRecord[] = [lab()]) {
     addPulledImages: (refs) => { pulled = [...new Set([...pulled, ...refs])]; },
     removePulledImages: (refs) => { pulled = pulled.filter((r) => !refs.includes(r)); },
     pulledImages: () => pulled,
+    touch: (p) => { calls.push({ name: "touch", args: [p] }); },
   };
   return { m, calls, report, names: () => calls.map((c) => c.name) };
 }
 
-function setup(o: { deps?: BackendDeps; manager?: ReturnType<typeof fakeManager>; exec?: (argv: readonly string[]) => ExecResult } = {}) {
+function setup(o: { deps?: BackendDeps; manager?: ReturnType<typeof fakeManager>; exec?: (argv: readonly string[], bin: string) => ExecResult; orb?: boolean; images?: string[] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "lhl-be-"));
   cpSync(new URL("./fixtures/templates/good", import.meta.url), join(dir, "code/templates/good"), { recursive: true });
+  if (o.images) {
+    const f = join(dir, "code/templates/good/lab.yaml");
+    writeFileSync(f, readFileSync(f, "utf8").replace(`  - ${IMAGE}\n`, o.images.map((i) => `  - ${i}\n`).join("")));
+  }
   const reg = { problems: [] as any[], instructions: [] as any[], handlers: new Map<string, (i: unknown) => any>(), listeners: [] as ((e: any) => void)[], emits: [] as unknown[][], cleanups: [] as (() => unknown)[] };
   const sessions = new Map<string, unknown>();
   const ac = new AbortController();
@@ -63,8 +70,8 @@ function setup(o: { deps?: BackendDeps; manager?: ReturnType<typeof fakeManager>
   } as unknown as PluginBackendContext;
   const fm = o.manager ?? fakeManager();
   const execCalls: string[][] = [];
-  const ep: Endpoint = { kind: "orbstack", bins: { docker: "/usr/local/bin/docker" }, dockerArgs: ["--context", "orbstack"], machinesAllowed: true, labsDir: join(dir, "data/labs"),
-    exec: async (bin, argv) => { execCalls.push([bin, ...argv]); return o.exec ? o.exec(argv) : res(); } };
+  const ep: Endpoint = { kind: "orbstack", bins: { docker: "/usr/local/bin/docker", ...(o.orb ? { orb: "/o/orb" } : {}) }, dockerArgs: ["--context", "orbstack"], machinesAllowed: true, labsDir: join(dir, "data/labs"),
+    exec: async (bin, argv) => { execCalls.push([bin, ...argv]); return o.exec ? o.exec(argv, bin) : res(); } };
   const deps: BackendDeps = o.deps ?? { createEndpoint: async () => ep, createManager: () => fm.m };
   const dispose = createBackend(ctx, deps);
   const call = (name: string, input?: unknown) => reg.handlers.get(name)!(input);
@@ -206,8 +213,8 @@ test("reconcile at activation and every 5 min; cleanup tears down and stops the 
 test("ensure waits for startup reconcile and passes a validated request", async () => {
   const s = setup();
   await s.call("labs.ensure", { chatId: "c", problemId: "p", template: "good", params: { port: 8080 }, start: true });
-  assert.deepEqual(s.fm.names(), ["reconcile", "ensure"]);
-  assert.deepEqual(s.fm.calls[1]!.args[0], { chatId: "c", problemId: "p", template: "good", params: { port: 8080 }, start: true });
+  assert.deepEqual(s.fm.names(), ["reconcile", "touch", "ensure"]);
+  assert.deepEqual(s.fm.calls[2]!.args[0], { chatId: "c", problemId: "p", template: "good", params: { port: 8080 }, start: true });
   await s.dispose();
 });
 
@@ -226,12 +233,13 @@ test("labs.get renders task, hints only when ready, connect lines", async () => 
 });
 
 test("prepull records pulled images; prune removes only those, never forced", async () => {
-  const s = setup({ exec: (argv) => (argv[2] === "rmi" ? res(1, "image is being used by running container") : res()) });
-  assert.deepEqual(await s.call("labs.prepull"), { pulled: [IMAGE], failed: [] });
+  const s = setup({ exec: (argv) => (argv[2] === "rmi" ? res(1, "image is being used by running container") : absent(argv)) });
+  assert.deepEqual(await s.call("labs.prepull"), { pulled: [IMAGE], present: [], failed: [] });
   assert.deepEqual(s.fm.m.pulledImages(), [IMAGE]);
   const r = await s.call("labs.pruneImages");
   assert.deepEqual(r, { removed: [], failed: [{ ref: IMAGE, error: "image is being used by running container" }] });
   assert.deepEqual(s.execCalls, [
+    ["/usr/local/bin/docker", "--context", "orbstack", "image", "inspect", "--format", "{{.Id}}", IMAGE],
     ["/usr/local/bin/docker", "--context", "orbstack", "pull", IMAGE],
     ["/usr/local/bin/docker", "--context", "orbstack", "rmi", IMAGE],
   ]);
@@ -258,11 +266,104 @@ test("manager state changes emit labs-changed", async () => {
 });
 
 test("successful prune removes the ref from pulledImages; next prune does not touch it", async () => {
-  const s = setup();
+  const s = setup({ exec: absent });
   await s.call("labs.prepull");
   assert.deepEqual(await s.call("labs.pruneImages"), { removed: [IMAGE], failed: [] });
   assert.deepEqual(s.fm.m.pulledImages(), []);
   assert.deepEqual(await s.call("labs.pruneImages"), { removed: [], failed: [] });
   assert.equal(s.execCalls.filter((c) => c[3] === "rmi").length, 1);
+  await s.dispose();
+});
+
+test("prepull skips and never records images already present; records each pull as it succeeds", async () => {
+  const IMAGE3 = IMAGE2.replace("busybox", "alpine");
+  let seenAtThirdPull: string[] | undefined;
+  const s = setup({ images: [IMAGE, IMAGE2, IMAGE3], exec: (argv) => {
+    if (argv[2] === "image") return argv.at(-1) === IMAGE ? res(0, "", "sha256:x") : res(1, "No such image");
+    if (argv.at(-1) === IMAGE3) { seenAtThirdPull = s.fm.m.pulledImages(); return res(1, "pull denied"); }
+    return res();
+  } });
+  assert.deepEqual(await s.call("labs.prepull"), { pulled: [IMAGE2], present: [IMAGE], failed: [{ ref: IMAGE3, error: "pull denied" }] });
+  assert.deepEqual(seenAtThirdPull, [IMAGE2]);
+  assert.deepEqual(s.fm.m.pulledImages(), [IMAGE2]);
+  assert.ok(!s.execCalls.some((c) => c[3] === "pull" && c[4] === IMAGE));
+  await s.dispose();
+});
+
+test("validateProblem matches param values as whole tokens", async () => {
+  const s = setup();
+  const v = s.problem().validateProblem;
+  assert.deepEqual(v(input(payload(), "Expose deployment web on port 8080 with 2 replicas")), ["statement must mention port=80; copy the template task text"]);
+  assert.deepEqual(v(input(payload({ params: { port: 8080 } }), "Expose deployment web on port 8080 with 2 replicas")), undefined);
+  assert.deepEqual(v(input(payload(), "Expose deployment web on port 80, 2 replicas.")), undefined);
+  assert.deepEqual(v(input(payload(), "Expose deployment web on port 80 with 22 replicas"))?.[0], "statement must mention replicas=2; copy the template task text");
+  await s.dispose();
+});
+
+test("preflight reports usage and free budget, or why it is unknown", async () => {
+  const stats = '{"MemUsage":"1GiB / 8GiB"}\n';
+  const s = setup({ orb: true, exec: (argv, bin) => bin === "/o/orb" ? (argv[0] === "config" ? res(0, "", "8192\n") : res(0, "", "[]")) : res(0, "", stats) });
+  const pf = await s.call("labs.preflight");
+  assert.equal(pf.usageError, undefined);
+  assert.deepEqual({ ...pf.usage, freeDiskGiB: 0 }, { usedMiB: 1024, capMiB: 8192, freeDiskGiB: 0, budgetMiB: 3072, availableMiB: 3072 });
+  assert.ok(pf.usage.freeDiskGiB > 0);
+  await s.dispose();
+  const tight = setup({ orb: true, exec: (argv, bin) => bin === "/o/orb" ? (argv[0] === "config" ? res(0, "", "4096\n") : res(0, "", "[]")) : res(0, "", stats) });
+  assert.equal((await tight.call("labs.preflight")).usage.availableMiB, 4096 - 1024 - 1024);
+  await tight.dispose();
+  const e = setup();
+  const pe = await e.call("labs.preflight");
+  assert.equal(pe.usage, undefined);
+  assert.match(pe.usageError, /orb binary/);
+  await e.dispose();
+});
+
+test("processSubmission, labs.get and chat events wait for the startup reconcile", async () => {
+  const fm = fakeManager([lab({ problemId: "lab-1", chatId: "c-active" })]);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  fm.m.reconcile = async () => { fm.calls.push({ name: "reconcile", args: [] }); await gate; };
+  const s = setup({ manager: fm });
+  s.sessions.set("c-active", session("active"));
+  const ps = s.problem().processSubmission({ ...input(payload()), problemId: "lab-1", submission: { labId: "aaaaaaaa" }, thinking: "", signal: new AbortController().signal });
+  const get = s.call("labs.get", { problemId: "lab-1" });
+  s.fire({ type: "turn-settled", chatId: "c-active" });
+  await flush();
+  assert.deepEqual(s.fm.names(), ["reconcile"]);
+  release();
+  await ps; await get; await flush();
+  assert.deepEqual(new Set(s.fm.names()), new Set(["reconcile", "check", "touch", "teardownIfInactive"]));
+  await s.dispose();
+});
+
+test("ensure/takeOver/reset refuse a problem that is no longer the chat's active lab", async () => {
+  const s = setup({ manager: fakeManager([lab({ chatId: "c-dismissed" })]) });
+  s.sessions.set("c-active", session("active"));
+  s.sessions.set("c-dismissed", session("dismissed"));
+  s.sessions.set("c-weird", { messages: {} });
+  const refused = { state: "refused", reason: "This lab problem is no longer active." };
+  const req = (chatId: string, problemId: string) => ({ chatId, problemId, template: "good", params: {} });
+  assert.deepEqual(await s.call("labs.ensure", req("c-active", "p-old")), refused);
+  assert.deepEqual(await s.call("labs.takeOver", req("c-active", "p-old")), refused);
+  assert.deepEqual(await s.call("labs.ensure", req("c-dismissed", "p1")), refused);
+  assert.deepEqual(await s.call("labs.reset", { problemId: "p1" }), refused);
+  assert.ok(!s.fm.names().some((n) => n === "ensure" || n === "takeOver" || n === "reset"));
+  assert.deepEqual(await s.call("labs.ensure", req("c-active", "lab-1")), { state: "provisioning" });
+  assert.deepEqual(await s.call("labs.takeOver", req("c-weird", "p-any")), { state: "provisioning" });
+  assert.deepEqual(await s.call("labs.ensure", req("c-none", "p-any")), { state: "provisioning" });
+  assert.deepEqual(s.fm.names().filter((n) => n !== "reconcile" && n !== "touch"), ["ensure", "takeOver", "ensure"]);
+  await s.dispose();
+});
+
+test("labs.ensure, labs.get and chat activity on a live lab touch its TTL", async () => {
+  const s = setup({ manager: fakeManager([lab({ problemId: "lab-1", chatId: "c-active" }), lab({ labId: "bbbbbbbb", problemId: "gone-1", chatId: "c-gone", state: "gone" })]) });
+  s.sessions.set("c-active", session("active"));
+  await s.call("labs.ensure", { chatId: "c-active", problemId: "lab-1", template: "good", params: {} });
+  await s.call("labs.get", { problemId: "lab-1" });
+  s.fire({ type: "turn-settled", chatId: "c-active" });
+  await flush();
+  assert.deepEqual(s.fm.calls.filter((c) => c.name === "touch").map((c) => c.args[0]), ["lab-1", "lab-1", "lab-1"]);
+  await s.call("labs.takeOver", { chatId: "c-active", problemId: "lab-1", template: "good", params: {} });
+  assert.equal(s.fm.calls.filter((c) => c.name === "touch").length, 3);
   await s.dispose();
 });

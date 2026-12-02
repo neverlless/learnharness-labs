@@ -14,10 +14,11 @@ import { runChecks } from "./checks/run.ts";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, validateSettings } from "./labs/settings.ts";
 import { activeLabProblemId } from "./labs/problem-state.ts";
 import { buildInstructions } from "./instructions.ts";
+import { HEADROOM_MIB, measureUsage } from "./labs/budget.ts";
 
 export type Manager = Pick<LabManager,
   "ensure" | "takeOver" | "reset" | "check" | "connectLines" | "teardown" | "teardownAll" | "teardownIfInactive" |
-  "reconcile" | "reapIdle" | "list" | "addPulledImages" | "removePulledImages" | "pulledImages">;
+  "reconcile" | "reapIdle" | "list" | "addPulledImages" | "removePulledImages" | "pulledImages" | "touch">;
 export interface ManagerOptions { ep: Endpoint; templates: Map<string, LabTemplate>; templatesDir: string; ledgerPath: string; settings: () => Settings; onChange: () => void }
 export interface BackendDeps {
   createEndpoint?: (labsDir: string) => Promise<Endpoint>;
@@ -43,6 +44,11 @@ export const submissionSchema = {
 } as const;
 
 interface Payload { template: string; templateVersion: number; params: Record<string, unknown> }
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** value appears in text as a whole token: 80 does not match inside 8080. */
+const mentions = (text: string, value: string) => new RegExp(`(?<![A-Za-z0-9])${escapeRe(value)}(?![A-Za-z0-9])`).test(text);
+const LIVE = new Set<LabRecord["state"]>(["provisioning", "ready", "tearing-down"]);
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 function obj(input: unknown): Record<string, unknown> {
@@ -134,13 +140,13 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
       let params: Record<string, string | number>;
       try { params = resolveParams(t, p.params); }
       catch (e) { return e instanceof ParamError ? e.messages : [(e as Error).message]; }
-      const missing = Object.entries(params).filter(([, v]) => !input.statement.includes(String(v)));
+      const missing = Object.entries(params).filter(([, v]) => !mentions(input.statement, String(v)));
       return missing.length ? missing.map(([k, v]) => `statement must mention ${k}=${v}; copy the template task text`) : undefined;
     },
     async processSubmission({ problemId, submission, signal }) {
       const labId = (submission as { labId: string }).labId;
       const notReady: CheckReport = { labId, envBroken: false, notReady: true, health: [], checks: [] };
-      await init;
+      await startup;
       const r = manager ? latest(manager, problemId) : undefined;
       if (!manager || !r || r.labId !== labId || r.state !== "ready") return notReady as unknown as JsonValue;
       const m = manager;
@@ -158,17 +164,36 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
     if (o.start !== undefined && typeof o.start !== "boolean") throw new Error("start must be a boolean");
     return { chatId: str(o, "chatId"), problemId: str(o, "problemId"), template, params: o.params, start: o.start === true };
   };
+  /** True when the chat's active lab problem is known and is a different one (an "unknown" shape allows). */
+  const notCurrent = (chatId: string, problemId: string): boolean => {
+    let session;
+    try { session = ctx.learning.getSession(chatId); } catch { return false; }
+    if (!session) return false;
+    const active = activeLabProblemId(session.messages);
+    return active !== "unknown" && active !== problemId;
+  };
+  const NOT_CURRENT = { state: "refused", reason: "This lab problem is no longer active." } as const;
   const ensureLike = (op: "ensure" | "takeOver") => async (input: unknown) => {
     const req = ensureReq(input);
     await startup;
     if (!manager) return { state: "refused", reason: guardReasons.join("; ") };
+    if (notCurrent(req.chatId, req.problemId)) return NOT_CURRENT;
+    if (op === "ensure") manager.touch(req.problemId);
     return manager[op](req);
   };
 
   const handlers: Record<string, (input: unknown) => unknown> = {
     "labs.preflight": async () => {
       await init;
-      return { ok: !!manager, reasons: [...guardReasons, ...problems], bins: ep?.bins ?? null, machinesAllowed: ep?.machinesAllowed ?? false, templates: [...templates.keys()] };
+      const out: Record<string, unknown> = { ok: !!manager, reasons: [...guardReasons, ...problems], bins: ep?.bins ?? null, machinesAllowed: ep?.machinesAllowed ?? false, templates: [...templates.keys()] };
+      if (ep) {
+        try {
+          const { usedMiB, capMiB, freeDiskGiB } = await measureUsage(ep);
+          const budgetMiB = settings.memBudgetMiB;
+          out.usage = { usedMiB, capMiB, freeDiskGiB, budgetMiB, availableMiB: Math.max(0, Math.min(budgetMiB, capMiB - usedMiB - HEADROOM_MIB)) };
+        } catch (e) { out.usageError = (e as Error).message; }
+      }
+      return out;
     },
     "labs.ensure": ensureLike("ensure"),
     "labs.takeOver": ensureLike("takeOver"),
@@ -176,6 +201,8 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
       const problemId = str(obj(input), "problemId");
       await startup;
       if (!manager) return { state: "refused", reason: guardReasons.join("; ") };
+      const own = latest(manager, problemId);
+      if (own && notCurrent(own.chatId, problemId)) return NOT_CURRENT;
       return manager.reset(problemId);
     },
     "labs.check": async (input) => {
@@ -185,7 +212,8 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
     },
     "labs.get": async (input) => {
       const problemId = str(obj(input), "problemId");
-      await init;
+      await startup;
+      manager?.touch(problemId);
       const lab = manager ? latest(manager, problemId) ?? null : null;
       const t = lab ? templates.get(lab.template) : undefined;
       if (!manager || !lab || !t) return { lab, task: "", hints: [], connect: [] };
@@ -206,14 +234,17 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
       const e = ep!;
       const refs = [...new Set([...templates.values()].flatMap((t) => t.images))];
       const pulled: string[] = [];
+      const present: string[] = [];
       const failed: { ref: string; error: string }[] = [];
       for (const ref of refs) {
+        // an image the learner already had is not ours to prune later
+        const have = await e.exec(e.bins.docker, [...e.dockerArgs, "image", "inspect", "--format", "{{.Id}}", ref], { timeoutMs: RMI_TIMEOUT_MS, signal: ctx.signal });
+        if (have.code === 0) { present.push(ref); continue; }
         const r = await e.exec(e.bins.docker, [...e.dockerArgs, "pull", ref], { timeoutMs: PULL_TIMEOUT_MS, signal: ctx.signal });
-        if (r.code === 0) pulled.push(ref);
+        if (r.code === 0) { pulled.push(ref); m.addPulledImages([ref]); }
         else failed.push({ ref, error: r.timedOut ? "timed out" : r.stderr.trim() || `exit ${r.code}` });
       }
-      if (pulled.length) m.addPulledImages(pulled);
-      return { pulled, failed };
+      return { pulled, present, failed };
     },
     "labs.pruneImages": async () => {
       const m = await needManager();
@@ -240,12 +271,13 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
   for (const [name, fn] of Object.entries(handlers)) unregister.push(ctx.handle(name, fn));
 
   const onChat = async (chatId: string) => {
-    await init;
+    await startup;
     if (!manager) return;
     const session = ctx.learning.getSession(chatId);
     if (!session) return;
     const active = activeLabProblemId(session.messages);
     if (active === "unknown") return;
+    if (active !== null && manager.list().some((r) => r.problemId === active && LIVE.has(r.state))) manager.touch(active);
     await manager.teardownIfInactive(chatId, active);
   };
   unregister.push(ctx.events.on((event) => {

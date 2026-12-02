@@ -104,6 +104,14 @@ test("preflightMarkdown lists missing binaries and the LAN fix", async () => {
   assert.match(preflightMarkdown({ ok: false, reasons: ["docker CLI not found"], bins: null, machinesAllowed: false, templates: [] }), /unavailable[\s\S]*docker CLI not found/);
 });
 
+test("preflightMarkdown shows the free lab budget or why it is unknown", async () => {
+  const { preflightMarkdown } = await import("../src/ui/dashboard.ts");
+  const base = { ok: true, reasons: [], bins: { docker: "/d", kubectl: "/k", k3d: "/k3", orb: "/o" }, machinesAllowed: true, templates: ["a"] };
+  const md = preflightMarkdown({ ...base, usage: { usedMiB: 3000, capMiB: 8192, freeDiskGiB: 42.25, budgetMiB: 3072, availableMiB: 3072 } });
+  assert.ok(md.includes("Free lab budget: 3072 of 3072 MiB (OrbStack memory 3000 / 8192 MiB used, 42.3 GiB disk free)."), md);
+  assert.ok(preflightMarkdown({ ...base, usageError: "docker stats failed: boom" }).includes("Resource usage unavailable:\n\n```\ndocker stats failed: boom\n```"));
+});
+
 test("taskText shows the rendered task under a Task heading, in every state", () => {
   assert.equal(editorModel({ state: "loading" }).taskText, "");
   const m = editorModel({ state: "busy", holder: { labId: "a", chatId: "c", template: "t" } }, { task: "Scale web to 3 replicas.\nThen check." });

@@ -2,7 +2,8 @@ import type { PluginFrontendContext } from "learnharness-plugin-api";
 import type { Endpoint, LabRecord } from "../types.ts";
 import { fence } from "./model.ts";
 
-interface Preflight { ok: boolean; reasons: string[]; bins: Endpoint["bins"] | null; machinesAllowed: boolean; templates: string[] }
+interface Usage { usedMiB: number; capMiB: number; freeDiskGiB: number; budgetMiB: number; availableMiB: number }
+interface Preflight { ok: boolean; reasons: string[]; bins: Endpoint["bins"] | null; machinesAllowed: boolean; templates: string[]; usage?: Usage; usageError?: string }
 interface Outcome { pulled?: string[]; removed?: string[]; failed: { ref: string; error: string }[] }
 
 const BINS = ["docker", "kubectl", "k3d", "orb"] as const;
@@ -11,6 +12,9 @@ const BINS = ["docker", "kubectl", "k3d", "orb"] as const;
 export function preflightMarkdown(p: Preflight): string {
   const out = [p.ok ? `**OrbStack ready.** ${p.templates.length} lab template(s) available.` : "**Labs are unavailable.**"];
   if (p.reasons.length) out.push(fence(p.reasons.join("\n")));
+  const u = p.usage;
+  if (u) out.push(`Free lab budget: ${u.availableMiB} of ${u.budgetMiB} MiB (OrbStack memory ${u.usedMiB} / ${u.capMiB} MiB used, ${u.freeDiskGiB.toFixed(1)} GiB disk free).`);
+  else if (p.usageError) out.push("Resource usage unavailable:", fence(p.usageError));
   const missing = p.bins ? BINS.filter((b) => !p.bins![b]) : [];
   if (missing.length) out.push(`Missing binaries: ${missing.join(", ")}`);
   if (p.bins?.orb && !p.machinesAllowed) {
@@ -73,7 +77,7 @@ export function mountDashboard(ctx: PluginFrontendContext, container: HTMLElemen
       if (lab.state === "provisioning" || lab.state === "ready") {
         button(cell.appendChild(document.createElement("span")), "Tear down", () => act("Tear down", "labs.teardown", { labId: lab.labId }), s, "destructive");
       }
-      if (lab.state !== "tearing-down") button(cell.appendChild(document.createElement("span")), "Reset", () => act("Reset", "labs.reset", { problemId: lab.problemId }), s);
+      if (lab.state === "ready" || lab.state === "failed") button(cell.appendChild(document.createElement("span")), "Reset", () => act("Reset", "labs.reset", { problemId: lab.problemId }), s);
     }
   };
 
