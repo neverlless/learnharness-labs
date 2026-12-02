@@ -41,6 +41,7 @@ export function candidateSockets(home: string, env: Record<string, string | unde
   return [
     join(home, ".orbstack/run/docker.sock"),
     join(home, ".docker/run/docker.sock"),
+    join(home, ".docker/desktop/docker.sock"),
     join(home, ".colima/default/docker.sock"),
     join(home, ".colima/docker.sock"),
     join(home, ".rd/docker.sock"),

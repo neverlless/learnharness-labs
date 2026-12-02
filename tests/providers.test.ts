@@ -218,6 +218,15 @@ test("machine up refused on a non-OrbStack engine", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("machine listOwned/down never call orb on a non-OrbStack engine", async () => {
+  const { ep, calls } = setup("docker-desktop");
+  const p = providerFor("machine");
+  assert.deepEqual(await p.listOwned(ep), []);
+  await p.down(ep, ID);
+  await assert.rejects(p.down(ep, "bad"), /labId/);
+  assert.equal(calls.length, 0);
+});
+
 test("machine up/run/down/listOwned argv", async () => {
   const { ep, calls, labsDir } = setup("orbstack", [{}, {}, { code: 1, stderr: "machine not found: ll-0a1b2c3d" }, {
     stdout: JSON.stringify([...NOT_OURS, `ll-${ID}`].map((name) => ({ name, state: "running" }))),

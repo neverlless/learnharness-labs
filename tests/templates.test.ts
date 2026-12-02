@@ -71,7 +71,7 @@ test("learner docker commands target the detected engine socket", () => {
   const r = rendered("compose-healthcheck");
   const docker = [...r.learnerConnect, ...r.hints].filter((l) => l.startsWith("docker "));
   assert.equal(docker.length, 3);
-  for (const l of docker) assert.ok(l.startsWith("docker -H unix:///s.sock "), l);
+  for (const l of docker) assert.ok(l.startsWith("docker -H 'unix:///s.sock' "), l);
 });
 
 test("compose-healthcheck accepts 127.0.0.1 or localhost in the fixed script", () => {

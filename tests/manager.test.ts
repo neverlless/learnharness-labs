@@ -14,7 +14,7 @@ const good = parse(readFileSync(new URL("./fixtures/templates/good/lab.yaml", im
 const res = (stdout: string, code = 0): ExecResult => ({ code, stdout, stderr: "", timedOut: false, truncated: false });
 const ep: Endpoint = { kind: "docker", socket: "/var/run/docker.sock", memTotalMiB: 8192, bins: { docker: "docker" }, dockerArgs: ["-H", "unix:///var/run/docker.sock"], machinesAllowed: false, labsDir: "/nonexistent", exec: async () => { throw new Error("no exec in tests"); } };
 
-function setup(o: { owned?: string[]; run?: (c: Cmd) => ExecResult; upGate?: Promise<void>; settings?: Partial<Settings>; usage?: { usedMiB: number; capMiB: number; freeDiskGiB: number }; dir?: string; onDown?: (id: string) => Promise<void> } = {}) {
+function setup(o: { ep?: Endpoint; templates?: Map<string, LabTemplate>; owned?: string[]; run?: (c: Cmd) => ExecResult; upGate?: Promise<void>; settings?: Partial<Settings>; usage?: { usedMiB: number; capMiB: number; freeDiskGiB: number }; dir?: string; onDown?: (id: string) => Promise<void> } = {}) {
   const calls = { up: [] as string[], down: [] as string[], run: [] as Cmd[] };
   let n = 0;
   const provider: RuntimeProvider = {
@@ -27,7 +27,7 @@ function setup(o: { owned?: string[]; run?: (c: Cmd) => ExecResult; upGate?: Pro
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "lhl-mgr-"));
   const states: string[] = [];
   const mk = (): LabManager => { const mm: LabManager = new LabManager({
-    ep, templates: new Map([["good", good]]), templatesDir: "/tpl", ledgerPath: join(dir, "ledger.json"),
+    ep: o.ep ?? ep, templates: o.templates ?? new Map([["good", good]]), templatesDir: "/tpl", ledgerPath: join(dir, "ledger.json"),
     settings: () => ({ ...DEFAULT_SETTINGS, ...o.settings }), now: () => now,
     providerFor: (k) => (k === "k3d" ? provider : { ...provider, listOwned: async () => [] }), measure: async () => o.usage ?? { usedMiB: 0, capMiB: 16384, freeDiskGiB: 100 },
     newLabId: () => ["aaaaaaaa", "cccccccc", "dddddddd"][n++]!, sleep: async () => {},
@@ -88,6 +88,17 @@ test("admission refusal propagates reason", async () => {
   assert.equal(r.state, "refused");
   assert.match((r as { reason: string }).reason, /needs 900 MiB, available 476 MiB/);
   assert.equal(calls.up.length, 0);
+});
+
+test("machine templates are refused before admission on endpoints without machines", async () => {
+  const templates = new Map([["good", { ...good, runtime: "machine" as const }]]);
+  const notOrb = setup({ templates, usage: { usedMiB: 0, capMiB: 1, freeDiskGiB: 0 } });
+  assert.deepEqual(await notOrb.m.ensure(req("p1", true)), { state: "refused", reason: "machine labs need OrbStack; the detected Docker engine is docker" });
+  const lan = setup({ templates, ep: { ...ep, kind: "orbstack", machinesAllowed: false } });
+  assert.deepEqual(await lan.m.ensure(req("p1", true)),
+    { state: "refused", reason: "machine labs are disabled while OrbStack exposes machine ports to LAN (orb config set machines.expose_ports_to_lan false)" });
+  assert.equal(notOrb.calls.up.length + lan.calls.up.length, 0);
+  assert.equal(notOrb.m.list().length + lan.m.list().length, 0);
 });
 
 test("reconcile destroys only orphans and marks vanished labs gone", async () => {

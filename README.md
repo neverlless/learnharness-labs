@@ -9,6 +9,7 @@ This plugin **runs Docker containers, k3d (Kubernetes) clusters and, on OrbStack
 - It touches only objects it created: names `ll-<8hex>-*` and labels `io.lhlabs.*`. Cleanup never uses unfiltered prune/stop/delete.
 - It never uses or modifies your default kubeconfig. Each k3d cluster gets its own per-lab `KUBECONFIG`, and the ambient `KUBECONFIG` is ignored.
 - Docker is pinned to one local engine socket (`docker -H unix://...` on every call). It is auto-detected from the well-known sockets of OrbStack, Docker Desktop, Colima, Rancher Desktop and Docker on Linux, or chosen in the plugin settings (engine, optional `unix://` socket path). Ambient `DOCKER_HOST`/`DOCKER_CONTEXT` are ignored, and remote endpoints (`tcp://`, `ssh://`) are refused.
+- Residual risk: the plugin only checks that the endpoint is a unix socket and identifies the engine via `docker info`. A unix socket that forwards to a remote daemon (`ssh -L`, a proxy) or a `/var/run/docker.sock` symlinked to such a socket would be accepted. Set `dockerSocket` only to a local engine's socket.
 - Published ports are bound to `127.0.0.1` only.
 - Machine labs (nftables, systemd) need OrbStack and are refused on other engines, and while OrbStack exposes machine ports to your LAN. Turn that off with:
 

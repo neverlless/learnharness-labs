@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Exec } from "../src/types.ts";
-import { resolveBins, detectEngine, createEndpoint, assertLabKubeconfig, cleanExec, identifyEngine, GuardError, NO_ENGINE } from "../src/runtime/guard.ts";
+import { resolveBins, candidateSockets, detectEngine, createEndpoint, assertLabKubeconfig, cleanExec, identifyEngine, GuardError, NO_ENGINE } from "../src/runtime/guard.ts";
 
 const HOME = "/Users/u";
 const LABS = "/data/labs";
@@ -70,6 +70,14 @@ test("detectEngine picks the OrbStack socket first", async () => {
 test("detectEngine skips a dead socket and finds Docker Desktop via OperatingSystem", async () => {
   const e = await detectEngine(fakeExec({ [ORB_SOCK]: null, [DD_SOCK]: "docker-desktop" }), DOCKER, HOME, { exists: present(ORB_SOCK, DD_SOCK) });
   assert.deepEqual(e, { kind: "docker-desktop", socket: DD_SOCK, memTotalMiB: 8192 });
+});
+
+test("candidateSockets order, incl. Docker Desktop for Linux", () => {
+  assert.deepEqual(candidateSockets("/home/u", { XDG_RUNTIME_DIR: "/run/user/1000" }), [
+    "/home/u/.orbstack/run/docker.sock", "/home/u/.docker/run/docker.sock", "/home/u/.docker/desktop/docker.sock",
+    "/home/u/.colima/default/docker.sock", "/home/u/.colima/docker.sock", "/home/u/.rd/docker.sock", "/var/run/docker.sock", "/run/user/1000/docker.sock",
+  ]);
+  assert.ok(!candidateSockets("/home/u", { XDG_RUNTIME_DIR: "relative" }).some((s) => s.includes("relative")));
 });
 
 test("detectEngine finds Colima and Rancher Desktop", async () => {

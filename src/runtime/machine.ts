@@ -9,10 +9,17 @@ const orb = (ep: Endpoint) => {
   return ep.bins.orb;
 };
 
+/** Why machine labs cannot run on this endpoint, or undefined when they can. */
+export function machineRefusal(ep: Endpoint): string | undefined {
+  if (ep.kind !== "orbstack") return `machine labs need OrbStack; the detected Docker engine is ${ep.kind}`;
+  if (!ep.machinesAllowed) return "machine labs are disabled while OrbStack exposes machine ports to LAN (orb config set machines.expose_ports_to_lan false)";
+  return undefined;
+}
+
 export const machineProvider: RuntimeProvider = {
   async up(ep, lab, signal) {
-    if (ep.kind !== "orbstack") throw new Error(`machine labs need OrbStack; the detected Docker engine is ${ep.kind}`);
-    if (!ep.machinesAllowed) throw new Error("machine labs are disabled while OrbStack exposes machine ports to LAN (orb config set machines.expose_ports_to_lan false)");
+    const refused = machineRefusal(ep);
+    if (refused) throw new Error(refused);
     const name = labName(lab.labId);
     const { memMiB, cpus, diskMiB } = lab.template.footprint;
     const argv = ["create", "--memory", `${memMiB}M`, "--cpus", String(Math.max(1, Math.ceil(cpus))), "--disk", `${Math.ceil(diskMiB / 1024)}G`];
@@ -32,10 +39,14 @@ export const machineProvider: RuntimeProvider = {
   },
 
   async down(ep, labId) {
+    labName(labId);
+    // OrbStack may be installed but not the selected engine; orb commands could start its VM.
+    if (ep.kind !== "orbstack") return;
     mustSucceed(await ep.exec(orb(ep), ["delete", "-f", labName(labId)], { timeoutMs: DOWN_TIMEOUT_MS }), "orb delete", /machine not found/i);
   },
 
   async listOwned(ep) {
+    if (ep.kind !== "orbstack") return [];
     const r = mustSucceed(await ep.exec(orb(ep), ["list", "-f", "json"], { timeoutMs: LIST_TIMEOUT_MS }), "orb list");
     return ownedIds((JSON.parse(r.stdout || "[]") as { name?: unknown }[]).map((m) => m?.name));
   },

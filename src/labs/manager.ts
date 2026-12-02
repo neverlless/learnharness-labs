@@ -5,6 +5,7 @@ import type { LabTemplate } from "../spec/schema.ts";
 import { imageVars, render, resolveParams } from "../spec/load.ts";
 import { providerFor as realProviderFor, type RuntimeProvider } from "../runtime/index.ts";
 import { runChecks } from "../checks/run.ts";
+import { machineRefusal } from "../runtime/machine.ts";
 import { admit, measureUsage, type Usage } from "./budget.ts";
 import { Ledger } from "./ledger.ts";
 
@@ -196,6 +197,8 @@ export class LabManager {
       if (holder) return { state: "busy", holder: { labId: holder.labId, chatId: holder.chatId, template: holder.template } };
       const t = this.deps.templates.get(req.template);
       if (!t) return { state: "refused", reason: `unknown lab template ${req.template}` };
+      const noMachines = t.runtime === "machine" ? machineRefusal(this.deps.ep) : undefined;
+      if (noMachines) return { state: "refused", reason: noMachines };
       let params: Record<string, string | number>;
       try { params = resolveParams(t, req.params); } catch (e) { return { state: "refused", reason: (e as Error).message }; }
       let verdict: ReturnType<typeof admit>;

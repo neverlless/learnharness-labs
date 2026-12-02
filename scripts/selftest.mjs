@@ -17,7 +17,7 @@ const READY_CAP_MS = 600_000;
 const POLL_MS = 2_000;
 const CHECK_CAP_MS = 120_000;
 const SOLUTION_CMD_MS = 180_000;
-const SETTINGS = { memBudgetMiB: 6144, minFreeDiskGiB: 2, idleTtlMin: 60, teardownOnConclude: true };
+const SETTINGS = { memBudgetMiB: 6144, minFreeDiskGiB: 10, idleTtlMin: 60, teardownOnConclude: true };
 
 export function parseArgs(argv) {
   const o = { engine: "auto", all: false, ids: [], help: false };
@@ -96,7 +96,7 @@ async function main() {
   const { missing: _m, ...bins } = api.resolveBins(home);
   const ep = await api.createEndpoint(api.cleanExec(bins, home), home, labsDir, { engine: opts.engine, env: { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } });
   console.log(`engine ${ep.kind} at unix://${ep.socket}`);
-  const m = new api.LabManager({ ep, templates, templatesDir, ledgerPath: join(labsDir, "ledger.json"), settings: () => SETTINGS });
+  const m = new api.LabManager({ ep, templates, templatesDir, ledgerPath: join(labsDir, "ledger.json"), settings: () => (ep.kind === "docker" ? { ...SETTINGS, minFreeDiskGiB: 2 } : SETTINGS) });
   const onSignal = () => { m.teardownAll().finally(() => process.exit(130)); };
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
