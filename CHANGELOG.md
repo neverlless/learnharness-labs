@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
-## [0.1.0]
+## [0.1.0] - 2026-12-02
 
 Initial release.
 
@@ -17,6 +17,14 @@ Initial release.
 - Check primitives and a Check button that verifies the learner's fix.
 - Selftest (`npm run selftest`) that proves every lab is solvable.
 - Safety model: only `ll-<8hex>-*` / `io.lhlabs.*` objects are touched, per-lab kubeconfig, ports bound to `127.0.0.1`, memory and disk budget, one lab at a time, periodic reconcile of orphaned lab objects.
+
+[Unreleased]: https://github.com/neverlless/learnharness-labs/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/neverlless/learnharness-labs/releases/tag/v0.1.0
+
+### Known limitations
+
+- The OrbStack machine labs (`nftables-allow-port`, `systemd-failing-unit`) pass static checks but have not yet been run end-to-end by the selftest.
+- Docker Desktop, Colima and Rancher Desktop detection is covered by unit tests only; the selftest has been run on OrbStack and on Docker in CI.
 
 [Unreleased]: https://github.com/neverlless/learnharness-labs/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/neverlless/learnharness-labs/releases/tag/v0.1.0
