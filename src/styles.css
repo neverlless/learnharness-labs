@@ -1,1 +1,5 @@
 /* orbstack-labs styles */
+.ll-editor, .ll-dashboard { display: flex; flex-direction: column; gap: 0.75rem; }
+.ll-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.ll-table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
+.ll-table th, .ll-table td { text-align: left; padding: 0.375rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); overflow-wrap: anywhere; }
