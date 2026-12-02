@@ -1,0 +1,40 @@
+app.start_at_login: false
+app.wait_for_container_stop: false
+cpu: 4
+data_allow_backup: false
+docker.expose_ports_to_lan: true
+docker.node_name: orbstack
+docker.set_context: true
+k8s.enable: false
+k8s.expose_services: false
+k8s.kubeconfig_use_domain: false
+k8s.tls_san: 
+machine.docker.cpu: 0
+machine.docker.disk_bytes: 0
+machine.docker.http_port: 0
+machine.docker.https_port: 0
+machine.docker.isolated: false
+machine.docker.memory_mib: 0
+machine.docker.mounts: 
+machine.docker.username: root
+machine.example.cpu: 4
+machine.example.disk_bytes: 0
+machine.example.http_port: 0
+machine.example.https_port: 0
+machine.example.isolated: false
+machine.example.memory_mib: 4096
+machine.example.mounts: 
+machine.example.username: user
+machines.expose_ports_to_lan: true
+machines.forward_ports: true
+memory_mib: 8192
+mount_hide_shared: false
+network.https: true
+network.proxy.exclude: 
+network.subnet4: 192.168.138.0/23
+network_bridge: true
+network_proxy: auto
+power.pause_in_sleep: true
+rosetta: true
+setup.use_admin: true
+ssh.expose_port: false
