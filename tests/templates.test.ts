@@ -62,10 +62,12 @@ test("every rendered check carries the fields its primitive needs", async () => 
 
 const tpl = (id: string) => templates.get(id)!;
 const rendered = (id: string) => { const t = tpl(id); return render(t, { ...resolveParams(t, {}), ...imageVars(t), labId: "deadbeef", kubeconfig: "/k" }); };
+type AnyCheck = { cmd: { argv: string[] } } & Record<string, string>;
+const check = (id: string, cid: string) => rendered(id).checks.find((c) => c.id === cid) as unknown as AnyCheck;
 const sh = (script: string) => execFileSync("/bin/sh", ["-c", script], { encoding: "utf8" });
 
 test("compose-healthcheck accepts 127.0.0.1 or localhost in the fixed script", () => {
-  const argv = (rendered("compose-healthcheck").checks.find((c) => c.id === "script-probes-app") as { cmd: { argv: string[] } }).cmd.argv;
+  const argv = check("compose-healthcheck", "script-probes-app").cmd.argv;
   const dir = mkdtempSync(join(tmpdir(), "hc-"));
   const probe = (body: string) => { writeFileSync(join(dir, "hc.sh"), body); try { execFileSync(argv[0]!, [...argv.slice(1, -1), join(dir, "hc.sh")]); return true; } catch { return false; } };
   assert.equal(probe("wget -qO- http://127.0.0.1:8080/healthz\n"), true);
@@ -75,13 +77,13 @@ test("compose-healthcheck accepts 127.0.0.1 or localhost in the fixed script", (
 });
 
 test("k8s-taints-tolerations checks the toleration key only (operator Exists without effect is valid)", () => {
-  const c = rendered("k8s-taints-tolerations").checks.find((x) => x.id === "toleration") as Record<string, string>;
+  const c = check("k8s-taints-tolerations", "toleration");
   assert.equal(c.jsonpath, '{.spec.template.spec.tolerations[?(@.key=="dedicated")].key}');
   assert.equal(c.expected, "dedicated");
 });
 
 test("nftables-allow-port probes the first IPv4 address from hostname -I", () => {
-  const script = (rendered("nftables-allow-port").checks.find((x) => x.id === "reachable") as { cmd: { argv: string[] } }).cmd.argv[2]!;
+  const script = check("nftables-allow-port", "reachable").cmd.argv[2]!;
   const pick = /\$\(hostname -I (\|[^)]*)\)/.exec(script)![1]!;
   assert.equal(sh(`printf 'fd07:b51a::2 192.168.139.7 \\n' ${pick}`).trim(), "192.168.139.7");
   assert.equal(sh(`printf '10.0.0.4 fd07::2 \\n' ${pick}`).trim(), "10.0.0.4");
