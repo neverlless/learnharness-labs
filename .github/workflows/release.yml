@@ -1,0 +1,24 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Zip dist
+        run: zip -r "labs-${GITHUB_REF_NAME}.zip" dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: labs-${{ github.ref_name }}.zip

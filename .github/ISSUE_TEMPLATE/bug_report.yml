@@ -1,0 +1,35 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got.
+    validations:
+      required: true
+  - type: input
+    id: lab
+    attributes:
+      label: Lab id
+      placeholder: k8s-expose-service
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Docker engine
+      options: [OrbStack, Docker Desktop, Colima, Rancher Desktop, Docker on Linux, Other]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Plugin version, LearnHarness version, OS, k3d version.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or output
+      render: shell

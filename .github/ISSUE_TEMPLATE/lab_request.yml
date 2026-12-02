@@ -1,0 +1,29 @@
+name: Lab request
+description: Suggest a new practice lab
+labels: [lab-request]
+body:
+  - type: input
+    id: topic
+    attributes:
+      label: Topic
+      placeholder: Kubernetes ConfigMap mounts
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Runtime
+      options: [Docker Compose, k3d, OrbStack machine, Not sure]
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Scenario
+      description: What is broken, and what does the learner have to fix?
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: How to verify the fix

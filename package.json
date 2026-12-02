@@ -1,9 +1,31 @@
 {
   "name": "learnharness-labs",
   "version": "0.1.0",
+  "description": "LearnHarness plugin that provisions hands-on practice labs (Docker Compose, k3d Kubernetes, OrbStack Linux machines) on a local Docker engine.",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
+  "author": "Maksym Hrytsaienko",
+  "keywords": [
+    "learnharness",
+    "learnharness-plugin",
+    "kubernetes",
+    "k3d",
+    "docker",
+    "orbstack",
+    "devops",
+    "labs",
+    "learning",
+    "hands-on"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/neverlless/learnharness-labs.git"
+  },
+  "homepage": "https://github.com/neverlless/learnharness-labs#readme",
+  "bugs": {
+    "url": "https://github.com/neverlless/learnharness-labs/issues"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
