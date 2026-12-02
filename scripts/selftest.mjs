@@ -100,7 +100,7 @@ async function main() {
     const { missing: _m, ...bins } = api.resolveBins(home);
     ep = await api.createOrbstackEndpoint(api.orbstackExec(bins, home), home, labsDir);
   }
-  const m = new api.LabManager({ ep, templates, templatesDir, ledgerPath: join(labsDir, "ledger.json"), settings: () => SETTINGS });
+  const m = new api.LabManager({ ep, templates, templatesDir, ledgerPath: join(labsDir, "ledger.json"), settings: () => (opts.endpoint === "ci" ? { ...SETTINGS, minFreeDiskGiB: 2 } : SETTINGS) });
   const onSignal = () => { m.teardownAll().finally(() => process.exit(130)); };
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
