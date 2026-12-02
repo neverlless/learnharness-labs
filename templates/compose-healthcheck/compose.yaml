@@ -1,0 +1,20 @@
+services:
+  web:
+    image: "{{images.0}}"
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p /www /etc/lab
+        echo ok > /www/healthz
+        echo '<h1>lab web</h1>' > /www/index.html
+        printf '#!/bin/sh\nwget -qO- -T 2 http://127.0.0.1:8080/healthz\n' > /etc/lab/healthcheck.sh
+        exec httpd -f -p 8080 -h /www
+    healthcheck:
+      test: ["CMD", "sh", "/etc/lab/healthcheck.sh"]
+      interval: 3s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    ports:
+      - {host_ip: 127.0.0.1, published: "{{port}}", target: 8080}

@@ -1,0 +1,37 @@
+id: nftables-allow-port
+version: 1
+title: Open a port in an nftables firewall
+runtime: machine
+cloudInit: cloud-init.yaml
+footprint: {memMiB: 512, cpus: 1, diskMiB: 2048}
+images: []
+params:
+  port: {type: integer, enum: [8080, 8443, 9000], default: 8080}
+setup: []
+health:
+  - {id: machine-up, check: machine_running}
+  - {id: bootstrapped, check: cmd_succeeds, cmd: {in: root, argv: [cloud-init, status]}, stdoutContains: "status: done",
+     retry: {times: 35, intervalS: 3}}
+task: |
+  A web service listens on TCP port {{port}} on this Ubuntu machine, but the nftables
+  firewall (table `inet filter`, loaded from /etc/nftables.conf) drops the traffic.
+  Allow TCP {{port}} so it survives a reboot. Keep the input policy `drop`.
+learnerConnect:
+  - "orb -m ll-{{labId}}"
+  - "sudo nft list ruleset"
+checks:
+  - {id: reachable, check: cmd_succeeds,
+     cmd: {in: root, argv: [sh, -c, "curl -sS -m 3 http://$(hostname -I | cut -d' ' -f1):{{port}}/"]},
+     stdoutContains: "lab-web ok", msg: "TCP {{port}} is still blocked (tested against the machine's own address)"}
+  - {id: policy-drop, check: cmd_succeeds, cmd: {in: root, argv: [nft, list, chain, inet, filter, input]}, stdoutContains: "policy drop",
+     msg: "The input chain must keep policy drop"}
+  - {id: persistent, check: cmd_succeeds, cmd: {in: root, argv: [sh, -c, "nft -c -f /etc/nftables.conf && grep -Eq 'dport.*[^0-9]{{port}}([^0-9]|$)' /etc/nftables.conf"]},
+     msg: "/etc/nftables.conf does not allow TCP {{port}}, so the fix would not survive a reboot"}
+hints:
+  - "nft list chain inet filter input"
+  - "nft add rule inet filter input tcp dport <port> accept"
+  - "systemctl status nftables; the boot ruleset is /etc/nftables.conf"
+solution:
+  - in: root
+    argv: [sed, -i, "s/tcp dport 22 accept/tcp dport { 22, {{port}} } accept/", /etc/nftables.conf]
+  - {in: root, argv: [nft, -f, /etc/nftables.conf]}

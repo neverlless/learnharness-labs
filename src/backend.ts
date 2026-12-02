@@ -8,6 +8,9 @@ import { imageVars, loadTemplates, ParamError, render, renderTask, resolveParams
 import { PRIMITIVES } from "./checks/primitives.ts";
 import { createOrbstackEndpoint, GuardError, orbstackExec, resolveBins } from "./runtime/guard.ts";
 import { LabManager, type EnsureRequest } from "./labs/manager.ts";
+import { providerFor } from "./runtime/index.ts";
+import { createExec } from "./runtime/exec.ts";
+import { runChecks } from "./checks/run.ts";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, validateSettings } from "./labs/settings.ts";
 import { activeLabProblemId } from "./labs/problem-state.ts";
 import { buildInstructions } from "./instructions.ts";
@@ -270,6 +273,9 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
   ctx.cleanup(dispose);
   return dispose;
 }
+
+/** For scripts/selftest.mjs only: drives the real provision/check path outside the app. */
+export const __selftest = { resolveBins, orbstackExec, createOrbstackEndpoint, createExec, LabManager, loadTemplates, render, imageVars, providerFor, runChecks, PRIMITIVES };
 
 export function activate(ctx: PluginBackendContext): void {
   createBackend(ctx);

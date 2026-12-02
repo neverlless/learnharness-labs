@@ -1,0 +1,36 @@
+id: compose-healthcheck
+version: 1
+title: Fix a failing container healthcheck
+runtime: compose
+compose: compose.yaml
+footprint: {memMiB: 128, cpus: 0.5, diskMiB: 50}
+images:
+  - busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+params:
+  port: {type: integer, min: 18000, max: 18999, default: 18080}
+setup:
+  - in: web
+    argv: [sh, -c, "printf '#!/bin/sh\\nwget -qO- -T 2 http://127.0.0.1:80/health\\n' > /etc/lab/healthcheck.sh"]
+health:
+  - {id: web-up, check: compose_healthy, service: web}
+task: |
+  The `web` service turned unhealthy after someone edited its healthcheck script
+  `/etc/lab/healthcheck.sh` (Docker runs it every few seconds inside the container).
+  Find out what the web server actually serves and fix the script so the healthcheck
+  passes again. The app is published on http://127.0.0.1:{{port}}.
+learnerConnect:
+  - "docker --context orbstack ps --filter label=io.lhlabs.lab={{labId}}"
+  - "docker --context orbstack exec -it ll-{{labId}}-web-1 sh"
+  - "curl http://127.0.0.1:{{port}}/healthz"
+checks:
+  - {id: script-passes, check: cmd_succeeds, cmd: {in: web, argv: [sh, /etc/lab/healthcheck.sh]}, stdoutContains: ok,
+     msg: "/etc/lab/healthcheck.sh still fails (or does not print the health endpoint's body)"}
+  - {id: script-probes-app, check: cmd_succeeds, cmd: {in: web, argv: [grep, -q, "127.0.0.1:8080/healthz", /etc/lab/healthcheck.sh]},
+     msg: "The script must probe the app's real health endpoint, not fake success"}
+  - {id: reachable, check: http_probe, from: host, url: "http://127.0.0.1:{{port}}/healthz", contains: ok}
+hints:
+  - "docker --context orbstack inspect --format '{{json .State.Health}}' ll-{{labId}}-web-1"
+  - "Inside the container: ps, netstat -ltn, ls /www"
+solution:
+  - in: web
+    argv: [sh, -c, "printf '#!/bin/sh\\nwget -qO- -T 2 http://127.0.0.1:8080/healthz\\n' > /etc/lab/healthcheck.sh"]

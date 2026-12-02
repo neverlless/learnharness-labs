@@ -1,0 +1,38 @@
+id: systemd-failing-unit
+version: 1
+title: Repair a failing systemd service
+runtime: machine
+cloudInit: cloud-init.yaml
+footprint: {memMiB: 512, cpus: 1, diskMiB: 2048}
+images: []
+params:
+  port: {type: integer, enum: [8080, 9000], default: 8080}
+setup: []
+health:
+  - {id: machine-up, check: machine_running}
+  - {id: bootstrapped, check: cmd_succeeds, cmd: {in: root, argv: [cloud-init, status]}, stdoutContains: "status: done",
+     retry: {times: 30, intervalS: 3}}
+task: |
+  The service `lab-app` on this Ubuntu machine fails to start. Find out why from
+  systemd and the journal, fix it, and make sure it serves on port {{port}}.
+  Do not change the application script /opt/lab-app/run.sh.
+learnerConnect:
+  - "orb -m ll-{{labId}}"
+  - "sudo systemctl status lab-app"
+checks:
+  - {id: active, check: cmd_succeeds, cmd: {in: root, argv: [systemctl, is-active, lab-app]},
+     retry: {times: 3, intervalS: 2}, msg: "lab-app is not active"}
+  - {id: enabled, check: cmd_succeeds, cmd: {in: root, argv: [systemctl, is-enabled, lab-app]},
+     msg: "lab-app would not start on boot"}
+  - {id: serving, check: cmd_succeeds,
+     cmd: {in: root, argv: [python3, -c, "import urllib.request,sys; print(urllib.request.urlopen(sys.argv[1], timeout=3).read().decode())", "http://127.0.0.1:{{port}}/"]},
+     stdoutContains: "lab-app ok", retry: {times: 5, intervalS: 2}}
+hints:
+  - "systemctl status lab-app; journalctl -u lab-app -n 20"
+  - "systemctl cat lab-app"
+  - "After editing a unit file: systemctl daemon-reload"
+solution:
+  - in: root
+    argv: [sed, -i, "s#/etc/lab-app/app.cfg#/etc/lab-app/app.conf#", /etc/systemd/system/lab-app.service]
+  - {in: root, argv: [systemctl, daemon-reload]}
+  - {in: root, argv: [systemctl, restart, lab-app]}

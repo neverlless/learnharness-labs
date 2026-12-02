@@ -1,0 +1,34 @@
+#cloud-config
+write_files:
+  - path: /srv/lab-app/index.html
+    content: "lab-app ok\n"
+  - path: /etc/lab-app/app.conf
+    content: "PORT={{port}}\n"
+  - path: /opt/lab-app/run.sh
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -e
+      if [ ! -r "$LAB_APP_CONFIG" ]; then
+        echo "lab-app: cannot read config file $LAB_APP_CONFIG" >&2
+        exit 1
+      fi
+      . "$LAB_APP_CONFIG"
+      exec python3 -m http.server "$PORT" --bind 127.0.0.1 --directory /srv/lab-app
+  - path: /etc/systemd/system/lab-app.service
+    content: |
+      [Unit]
+      Description=Lab demo app
+      After=network.target
+
+      [Service]
+      Environment=LAB_APP_CONFIG=/etc/lab-app/app.cfg
+      ExecStart=/opt/lab-app/run.sh
+      Restart=no
+
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - systemctl daemon-reload
+  - systemctl enable lab-app
+  - systemctl start lab-app || true

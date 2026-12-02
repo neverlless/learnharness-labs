@@ -1,0 +1,36 @@
+id: k8s-expose-service
+version: 1
+title: Expose a Deployment via a Service
+runtime: k3d
+runtimeOptions: {servers: 1, agents: 0, k8sVersion: "v1.31.5-k3s1"}
+footprint: {memMiB: 900, cpus: 1, diskMiB: 1500}
+images:
+  - nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+  - busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+params:
+  replicas: {type: integer, min: 1, max: 3, default: 2}
+  port: {type: integer, enum: [80, 8080], default: 80}
+setup:
+  - kubectl: [create, ns, lab]
+  - kubectl: [-n, lab, create, deploy, web, "--image={{images.0}}", "--replicas={{replicas}}"]
+  - kubectl: [-n, lab, rollout, status, deploy/web, --timeout=110s]
+health:
+  - {id: api-up, check: k8s_api_ready}
+task: |
+  Expose deployment `web` in namespace `lab` via a Service named `web` on port {{port}}.
+learnerConnect:
+  - "export KUBECONFIG={{kubeconfig}}"
+  - "kubectl -n lab get pods"
+checks:
+  - {id: svc-exists, check: resource_exists, kind: service, ns: lab, name: web,
+     msg: "No Service named web in lab"}
+  - {id: selector, check: endpoints_nonempty, ns: lab, name: web,
+     observe: {jsonpath: "{.spec.selector}", of: service/web}, retry: {times: 5, intervalS: 2},
+     msg: "Service has no endpoints — selector doesn't match pod labels"}
+  - {id: port, check: jsonpath_equals, of: service/web, ns: lab,
+     jsonpath: "{.spec.ports[0].port}", expected: "{{port}}"}
+  - {id: reachable, check: http_probe, from: in-cluster, url: "http://web.lab:{{port}}",
+     contains: nginx, retry: {times: 10, intervalS: 3}}
+hints: ["kubectl expose --help", "Compare selector with: kubectl get pods --show-labels"]
+solution:
+  - kubectl: [-n, lab, expose, deploy, web, "--port={{port}}", --target-port=80]

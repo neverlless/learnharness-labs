@@ -1,0 +1,46 @@
+#cloud-config
+package_update: true
+packages: [nftables, curl]
+write_files:
+  - path: /srv/lab-web/index.html
+    content: "lab-web ok\n"
+  - path: /etc/systemd/system/lab-web.service
+    content: |
+      [Unit]
+      Description=Lab web service
+      After=network.target
+
+      [Service]
+      ExecStart=/usr/bin/python3 -m http.server {{port}} --directory /srv/lab-web
+      Restart=always
+
+      [Install]
+      WantedBy=multi-user.target
+  - path: /etc/nftables.conf
+    content: |
+      #!/usr/sbin/nft -f
+      flush ruleset
+
+      table inet filter {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          ct state established,related accept
+          ct state invalid drop
+          ip daddr 127.0.0.0/8 iif lo accept
+          ip6 daddr ::1 iif lo accept
+          icmp type echo-request accept
+          icmpv6 type { echo-request, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
+          tcp dport 22 accept
+        }
+        chain forward {
+          type filter hook forward priority 0; policy drop;
+        }
+        chain output {
+          type filter hook output priority 0; policy accept;
+        }
+      }
+runcmd:
+  - systemctl daemon-reload
+  - systemctl enable --now lab-web
+  - systemctl enable nftables
+  - nft -f /etc/nftables.conf

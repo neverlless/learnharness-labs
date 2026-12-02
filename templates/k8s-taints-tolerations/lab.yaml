@@ -1,0 +1,51 @@
+id: k8s-taints-tolerations
+version: 1
+title: Schedule a workload onto tainted nodes
+runtime: k3d
+runtimeOptions: {servers: 1, agents: 2, k8sVersion: "v1.31.5-k3s1"}
+footprint: {memMiB: 2100, cpus: 2, diskMiB: 3000}
+images:
+  - busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+params:
+  taintValue: {type: string, enum: [batch, gpu], default: batch}
+setup:
+  - kubectl: [create, ns, lab]
+  - kubectl: [label, node, "k3d-ll-{{labId}}-agent-0", "k3d-ll-{{labId}}-agent-1", "pool={{taintValue}}"]
+  - kubectl: [taint, node, "k3d-ll-{{labId}}-agent-0", "k3d-ll-{{labId}}-agent-1", "dedicated={{taintValue}}:NoSchedule"]
+  # replicas 0 first: the pod must never start before the nodeSelector is in place
+  - kubectl: [-n, lab, create, deploy, worker, "--image={{images.0}}", --replicas=0, --, sleep, "86400"]
+  - kubectl: [-n, lab, patch, deploy, worker, -p, '{"spec":{"replicas":1,"template":{"spec":{"nodeSelector":{"pool":"{{taintValue}}"}}}}}']
+health:
+  - {id: api-up, check: k8s_api_ready}
+task: |
+  Deployment `worker` in namespace `lab` must run on the dedicated pool nodes
+  (label `pool={{taintValue}}`), but its pod is stuck Pending. Make it run there
+  without removing the `dedicated={{taintValue}}:NoSchedule` taint from the nodes
+  and without dropping the deployment's nodeSelector.
+learnerConnect:
+  - "export KUBECONFIG={{kubeconfig}}"
+  - "kubectl -n lab get pods -o wide"
+checks:
+  - {id: toleration, check: jsonpath_equals, of: deploy/worker, ns: lab,
+     jsonpath: '{.spec.template.spec.tolerations[?(@.key=="dedicated")].effect}', expected: NoSchedule,
+     observe: {jsonpath: "{.spec.template.spec.tolerations}", of: deploy/worker},
+     msg: "The pod template has no toleration for the dedicated taint"}
+  - {id: node-selector, check: jsonpath_equals, of: deploy/worker, ns: lab,
+     jsonpath: "{.spec.template.spec.nodeSelector.pool}", expected: "{{taintValue}}",
+     msg: "The nodeSelector pool={{taintValue}} was removed"}
+  - {id: taint-agent-0, check: jsonpath_equals, of: "node/k3d-ll-{{labId}}-agent-0", ns: default,
+     jsonpath: '{.spec.taints[?(@.key=="dedicated")].value}', expected: "{{taintValue}}",
+     msg: "The dedicated taint was removed from agent-0"}
+  - {id: taint-agent-1, check: jsonpath_equals, of: "node/k3d-ll-{{labId}}-agent-1", ns: default,
+     jsonpath: '{.spec.taints[?(@.key=="dedicated")].value}', expected: "{{taintValue}}",
+     msg: "The dedicated taint was removed from agent-1"}
+  - {id: running, check: jsonpath_equals, of: deploy/worker, ns: lab,
+     jsonpath: "{.status.readyReplicas}", expected: "1", retry: {times: 10, intervalS: 3},
+     msg: "worker has no ready pod yet"}
+hints:
+  - "kubectl -n lab describe pod -l app=worker   (read the Events)"
+  - "kubectl describe node | grep -A2 Taints"
+  - "kubectl explain deployment.spec.template.spec.tolerations"
+solution:
+  - kubectl: [-n, lab, patch, deploy, worker, --type=json, -p, '[{"op":"add","path":"/spec/template/spec/tolerations","value":[{"key":"dedicated","operator":"Equal","value":"{{taintValue}}","effect":"NoSchedule"}]}]']
+  - kubectl: [-n, lab, rollout, status, deploy/worker, --timeout=110s]
