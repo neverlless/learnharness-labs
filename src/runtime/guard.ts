@@ -33,7 +33,7 @@ export function resolveBins(home: string, exists: (p: string) => boolean = exist
 /** The Exec an OrbStack endpoint should use: PATH = dirs of resolved bins + /usr/bin:/bin, no ambient env. */
 export function orbstackExec(bins: Bins, home: string): Exec {
   const dirs = [...new Set(Object.values(bins).filter((b): b is string => !!b).map(dirname)), "/usr/bin", "/bin"];
-  return createExec({ PATH: dirs.join(":"), HOME: home });
+  return createExec({ PATH: dirs.join(":"), HOME: home, LANG: "C.UTF-8" });
 }
 
 export interface Preflight { ok: boolean; reasons: string[]; lanExposed: boolean; bins: Bins; missing: string[] }

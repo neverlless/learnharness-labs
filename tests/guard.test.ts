@@ -80,6 +80,12 @@ test("kubeconfig with remote server refused", () => {
   assert.throws(() => assertLabKubeconfig(p, LABS, () => "apiVersion: v1\nclusters: []\n"), GuardError);
 });
 
+test("orbstackExec runs with LANG C.UTF-8", async () => {
+  const exec = orbstackExec({ docker: "/opt/homebrew/bin/docker" }, HOME);
+  const r = await exec(process.execPath, ["-e", "console.log(process.env.LANG)"], { timeoutMs: 5000 });
+  assert.equal(r.stdout.trim(), "C.UTF-8");
+});
+
 test("ambient KUBECONFIG ignored", async () => {
   process.env.KUBECONFIG = "/tmp/work";
   try {

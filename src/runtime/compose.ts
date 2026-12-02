@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import type { Endpoint } from "../types.ts";
@@ -8,6 +8,11 @@ import { DOWN_TIMEOUT_MS, LIST_TIMEOUT_MS, UP_TIMEOUT_MS, labDir, labName, mustS
 type Service = { labels?: Record<string, string> | string[]; deploy?: { resources?: { limits?: Record<string, unknown> } }; ports?: unknown[] };
 
 const compose = (ep: Endpoint, labId: string, ...rest: string[]) => [...ep.dockerArgs, "compose", "-p", labName(labId), ...rest];
+/** The rendered compose.yaml written by up, when it still exists (down falls back to the project name alone). */
+const fileArgs = (ep: Endpoint, labId: string): string[] => {
+  const file = join(ep.labsDir, labId, "compose.yaml");
+  return existsSync(file) ? ["-f", file] : [];
+};
 
 export const composeProvider: RuntimeProvider = {
   async up(ep, lab, signal) {
@@ -39,11 +44,11 @@ export const composeProvider: RuntimeProvider = {
   async run(ep, handle, cmd, opts) {
     if ("kubectl" in cmd) throw new Error("kubectl commands are not supported by compose labs");
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(cmd.in)) throw new Error(`invalid compose service ${JSON.stringify(cmd.in)}`);
-    return ep.exec(ep.bins.docker, compose(ep, handle.labId, "exec", "-T", cmd.in, ...cmd.argv), opts);
+    return ep.exec(ep.bins.docker, compose(ep, handle.labId, ...fileArgs(ep, handle.labId), "exec", "-T", cmd.in, ...cmd.argv), opts);
   },
 
   async down(ep, labId) {
-    mustSucceed(await ep.exec(ep.bins.docker, compose(ep, labId, "down", "-v", "--remove-orphans"), { timeoutMs: DOWN_TIMEOUT_MS }), "docker compose down");
+    mustSucceed(await ep.exec(ep.bins.docker, compose(ep, labId, ...fileArgs(ep, labId), "down", "-v", "--remove-orphans"), { timeoutMs: DOWN_TIMEOUT_MS }), "docker compose down");
   },
 
   async listOwned(ep) {

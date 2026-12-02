@@ -112,6 +112,20 @@ test("compose run/down/listOwned argv", async () => {
   await assert.rejects(p.run(ep, h, { in: "--privileged", argv: ["sh"] }, { timeoutMs: 5000 }), /service/);
 });
 
+test("compose exec/down pass the lab's compose.yaml when it exists", async () => {
+  const { ep, calls, labsDir } = setup();
+  const p = providerFor("compose");
+  const file = join(labsDir, ID, "compose.yaml");
+  mkdirSync(join(labsDir, ID), { recursive: true });
+  writeFileSync(file, "services: {}\n");
+  await p.run(ep, { labId: ID, runtime: "compose", shellTarget: "web", ports: [] }, { in: "web", argv: ["true"] }, { timeoutMs: 5000 });
+  await p.down(ep, ID);
+  assert.deepEqual(calls.map((c) => c.argv), [
+    ["--context", "orbstack", "compose", "-p", `ll-${ID}`, "-f", file, "exec", "-T", "web", "true"],
+    ["--context", "orbstack", "compose", "-p", `ll-${ID}`, "-f", file, "down", "-v", "--remove-orphans"],
+  ]);
+});
+
 // ---------- k3d ----------
 
 const K3D_TPL = tpl({ runtime: "k3d", runtimeOptions: { servers: 1, agents: 2, k8sVersion: "v1.31.5-k3s1" } });
