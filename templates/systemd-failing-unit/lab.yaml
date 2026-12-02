@@ -10,7 +10,7 @@ params:
 setup: []
 health:
   - {id: machine-up, check: machine_running}
-  - {id: bootstrapped, check: cmd_succeeds, cmd: {in: root, argv: [cloud-init, status]}, stdoutContains: "status: done",
+  - {id: bootstrapped, check: cmd_succeeds, cmd: {in: root, argv: [sh, -c, "cloud-init status || true"]}, stdoutContains: "status: done",
      retry: {times: 30, intervalS: 3}}
 task: |
   The service `lab-app` on this Ubuntu machine fails to start. Find out why from

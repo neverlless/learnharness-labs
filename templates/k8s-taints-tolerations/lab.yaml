@@ -9,6 +9,7 @@ images:
 params:
   taintValue: {type: string, enum: [batch, gpu], default: batch}
 setup:
+  - kubectl: [wait, --for=condition=Ready, node, --all, --timeout=100s]
   - kubectl: [create, ns, lab]
   - kubectl: [label, node, "k3d-ll-{{labId}}-agent-0", "k3d-ll-{{labId}}-agent-1", "pool={{taintValue}}"]
   - kubectl: [taint, node, "k3d-ll-{{labId}}-agent-0", "k3d-ll-{{labId}}-agent-1", "dedicated={{taintValue}}:NoSchedule"]

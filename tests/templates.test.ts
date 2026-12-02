@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadTemplates } from "../src/spec/load.ts";
-import { PRIMITIVES } from "../src/checks/primitives.ts";
+import { imageVars, loadTemplates, render, resolveParams } from "../src/spec/load.ts";
+import { evaluate, PRIMITIVES } from "../src/checks/primitives.ts";
 import type { Cmd } from "../src/types.ts";
 
 const DIR = new URL("../templates/", import.meta.url).pathname;
@@ -43,4 +43,15 @@ test("selftest argument parsing", async () => {
   assert.throws(() => parseArgs([]), /exactly one/);
   assert.throws(() => parseArgs(["--all", "x"]), /exactly one/);
   assert.throws(() => parseArgs(["--endpoint", "docker", "--all"]), /orbstack or ci/);
+});
+
+test("every rendered check carries the fields its primitive needs", async () => {
+  const run = async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, truncated: false });
+  for (const t of templates.values()) {
+    const vars = { ...resolveParams(t, {}), ...imageVars(t), labId: "deadbeef", kubeconfig: "/k" };
+    for (const spec of render([...t.health, ...t.checks], vars)) {
+      const o = await evaluate(spec, { run, probeImage: "busybox@sha256:x" }).catch((e: Error) => ({ ok: false, error: e.message }));
+      assert.doesNotMatch(o.error ?? "", /missing field|missing cmd|must be in-cluster or host/, `${t.id}/${spec.id}`);
+    }
+  }
 });

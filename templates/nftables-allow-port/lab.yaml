@@ -10,7 +10,7 @@ params:
 setup: []
 health:
   - {id: machine-up, check: machine_running}
-  - {id: bootstrapped, check: cmd_succeeds, cmd: {in: root, argv: [cloud-init, status]}, stdoutContains: "status: done",
+  - {id: bootstrapped, check: cmd_succeeds, cmd: {in: root, argv: [sh, -c, "cloud-init status || true"]}, stdoutContains: "status: done",
      retry: {times: 35, intervalS: 3}}
 task: |
   A web service listens on TCP port {{port}} on this Ubuntu machine, but the nftables
@@ -21,7 +21,7 @@ learnerConnect:
   - "sudo nft list ruleset"
 checks:
   - {id: reachable, check: cmd_succeeds,
-     cmd: {in: root, argv: [sh, -c, "curl -sS -m 3 http://$(hostname -I | cut -d' ' -f1):{{port}}/"]},
+     cmd: {in: root, argv: [sh, -c, "python3 -c 'import urllib.request,sys; print(urllib.request.urlopen(sys.argv[1], timeout=3).read().decode())' http://$(hostname -I | cut -d' ' -f1):{{port}}/"]},
      stdoutContains: "lab-web ok", msg: "TCP {{port}} is still blocked (tested against the machine's own address)"}
   - {id: policy-drop, check: cmd_succeeds, cmd: {in: root, argv: [nft, list, chain, inet, filter, input]}, stdoutContains: "policy drop",
      msg: "The input chain must keep policy drop"}

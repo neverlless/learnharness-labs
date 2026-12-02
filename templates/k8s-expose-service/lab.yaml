@@ -29,7 +29,7 @@ checks:
      msg: "Service has no endpoints — selector doesn't match pod labels"}
   - {id: port, check: jsonpath_equals, of: service/web, ns: lab,
      jsonpath: "{.spec.ports[0].port}", expected: "{{port}}"}
-  - {id: reachable, check: http_probe, from: in-cluster, url: "http://web.lab:{{port}}",
+  - {id: reachable, check: http_probe, from: in-cluster, ns: lab, url: "http://web.lab:{{port}}",
      contains: nginx, retry: {times: 10, intervalS: 3}}
 hints: ["kubectl expose --help", "Compare selector with: kubectl get pods --show-labels"]
 solution:

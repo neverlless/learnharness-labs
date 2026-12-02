@@ -1,6 +1,6 @@
 #cloud-config
 package_update: true
-packages: [nftables, curl]
+packages: [nftables]
 write_files:
   - path: /srv/lab-web/index.html
     content: "lab-web ok\n"
