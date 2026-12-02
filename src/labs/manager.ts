@@ -140,15 +140,21 @@ export class LabManager {
   /**
    * Ledger ↔ runtimes: destroy unknown/stale owned objects, mark vanished labs gone, finish interrupted work, prune old records.
    * `startup`: labs never outlive the app, so destroy every owned object and mark every live record gone.
+   * Runs under the global lock (no new provisions meanwhile) and never touches labs with a provision or teardown in flight.
    */
-  async reconcile(chatExists: (chatId: string) => boolean | Promise<boolean>, opts: { startup?: boolean } = {}): Promise<void> {
-    const busy = (id: string) => this.jobs.has(id) || this.downs.has(id);
+  reconcile(chatExists: (chatId: string) => boolean | Promise<boolean>, opts: { startup?: boolean } = {}): Promise<void> {
+    return this.serial(GLOBAL, () => this.doReconcile(chatExists, opts));
+  }
+
+  private async doReconcile(chatExists: (chatId: string) => boolean | Promise<boolean>, opts: { startup?: boolean }): Promise<void> {
+    const inFlight = new Set([...this.jobs.keys(), ...this.downs.keys()]);
+    const busy = (id: string) => inFlight.has(id) || this.jobs.has(id) || this.downs.has(id);
     for (const kind of KINDS) {
       const provider = this.providerFor(kind);
       let owned: string[];
       try { owned = await provider.listOwned(this.deps.ep); } catch { continue; } // runtime unavailable: leave its labs alone
       if (opts.startup) {
-        for (const id of owned) await provider.down(this.deps.ep, id).catch(() => {});
+        for (const id of owned) if (!busy(id)) await provider.down(this.deps.ep, id).catch(() => {});
         continue;
       }
       for (const id of owned) {
@@ -165,7 +171,7 @@ export class LabManager {
         else if (r.state !== "ready") await this.teardown(r.labId).catch(() => {});
       }
     }
-    if (opts.startup) for (const r of this.ledger.labs) if (isLive(r)) this.setState(r, "gone");
+    if (opts.startup) for (const r of this.ledger.labs) if (isLive(r) && !busy(r.labId)) this.setState(r, "gone");
     const cutoff = this.now() - PRUNE_AFTER_MS;
     const before = this.ledger.labs.length;
     this.ledger.labs = this.ledger.labs.filter((r) => isLive(r) || r.lastActivityAt >= cutoff);
@@ -226,9 +232,9 @@ export class LabManager {
         const health = await runChecks({ provider, ep, handle, specs: render(t.health, vars), totalMs: PROVISION_HEALTH_MS, perCheckMs: PER_CHECK_MS, signal: ac.signal, sleep: this.deps.sleep, probeImage: probeImage(t) });
         const bad = health.find((o) => !o.ok);
         if (bad) throw new Error(`health check ${bad.id} failed: ${describe(bad)}`);
-        if (!ac.signal.aborted) this.setState(rec, "ready");
+        if (!ac.signal.aborted && rec.state === "provisioning") this.setState(rec, "ready");
       } catch (e) {
-        if (ac.signal.aborted) return; // teardown owns the lab now
+        if (ac.signal.aborted || rec.state !== "provisioning") return; // teardown owns the lab now
         await provider.down(ep, rec.labId).catch(() => {});
         this.setState(rec, "failed", (e as Error).message);
       }

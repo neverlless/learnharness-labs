@@ -14,24 +14,26 @@ const good = parse(readFileSync(new URL("./fixtures/templates/good/lab.yaml", im
 const res = (stdout: string, code = 0): ExecResult => ({ code, stdout, stderr: "", timedOut: false, truncated: false });
 const ep: Endpoint = { kind: "ci", bins: { docker: "docker" }, dockerArgs: [], machinesAllowed: false, labsDir: "/nonexistent", exec: async () => { throw new Error("no exec in tests"); } };
 
-function setup(o: { owned?: string[]; run?: (c: Cmd) => ExecResult; upGate?: Promise<void>; settings?: Partial<Settings>; usage?: { usedMiB: number; capMiB: number; freeDiskGiB: number }; dir?: string } = {}) {
+function setup(o: { owned?: string[]; run?: (c: Cmd) => ExecResult; upGate?: Promise<void>; settings?: Partial<Settings>; usage?: { usedMiB: number; capMiB: number; freeDiskGiB: number }; dir?: string; onDown?: (id: string) => Promise<void> } = {}) {
   const calls = { up: [] as string[], down: [] as string[], run: [] as Cmd[] };
   let n = 0;
   const provider: RuntimeProvider = {
     async up(_ep, lab) { calls.up.push(lab.labId); await o.upGate; return { labId: lab.labId, runtime: "k3d", kubeconfig: `/kc/${lab.labId}`, shellTarget: "", ports: [] }; },
     async run(_ep, _h, cmd) { calls.run.push(cmd); return o.run ? o.run(cmd) : res("ok"); },
-    async down(_ep, id) { calls.down.push(id); },
+    async down(_ep, id) { calls.down.push(id); await o.onDown?.(id); },
     async listOwned() { return o.owned ?? []; },
   };
   let now = 1_000_000;
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "lhl-mgr-"));
-  const mk = () => new LabManager({
+  const states: string[] = [];
+  const mk = (): LabManager => { const mm: LabManager = new LabManager({
     ep, templates: new Map([["good", good]]), templatesDir: "/tpl", ledgerPath: join(dir, "ledger.json"),
     settings: () => ({ ...DEFAULT_SETTINGS, ...o.settings }), now: () => now,
     providerFor: (k) => (k === "k3d" ? provider : { ...provider, listOwned: async () => [] }), measure: async () => o.usage ?? { usedMiB: 0, capMiB: 16384, freeDiskGiB: 100 },
     newLabId: () => ["aaaaaaaa", "cccccccc", "dddddddd"][n++]!, sleep: async () => {},
-  });
-  return { m: mk(), mk, calls, dir, advance: (ms: number) => { now += ms; } };
+    onChange: () => { states.push(mm.list().map((r) => `${r.labId}:${r.state}`).join(",")); },
+  }); return mm; };
+  return { m: mk(), mk, calls, dir, states, advance: (ms: number) => { now += ms; } };
 }
 const req = (problemId: string, start = false) => ({ chatId: `chat-${problemId}`, problemId, template: "good", params: {}, start });
 async function settle(m: LabManager) {
@@ -221,4 +223,56 @@ test("startup reconcile turns a stale provisioning record into gone", async () =
   assert.equal(m2.list()[0]!.state, "gone");
   open();
   await settle(s.m);
+});
+
+test("reconcile while a provision finishes does not mark the new lab gone or destroy it later", async () => {
+  let open!: () => void;
+  const owned = ["bbbbbbbb"];
+  const s = setup({ owned, upGate: new Promise<void>((r) => { open = r; }), onDown: async (id) => { if (id === "bbbbbbbb") { open(); await settle(s.m); } } });
+  await s.m.ensure(req("p1"));
+  await s.m.reconcile(() => true);
+  await settle(s.m);
+  assert.equal(s.m.list()[0]!.state, "ready");
+  owned.push("aaaaaaaa");
+  await s.m.reconcile(() => true);
+  assert.deepEqual(s.calls.down, ["bbbbbbbb", "bbbbbbbb"]);
+  assert.equal(s.m.list()[0]!.state, "ready");
+});
+
+test("startup reconcile leaves an in-flight provision alone", async () => {
+  let open!: () => void;
+  const s = setup({ owned: ["aaaaaaaa"], upGate: new Promise<void>((r) => { open = r; }) });
+  await s.m.ensure(req("p1"));
+  const rec = s.m.reconcile(() => true, { startup: true });
+  open();
+  await rec;
+  await settle(s.m);
+  assert.deepEqual(s.calls.down, []);
+  assert.equal(s.m.list()[0]!.state, "ready");
+});
+
+test("teardown during provisioning: one down, ends gone, never ready or failed", async () => {
+  let open!: () => void;
+  const s = setup({ upGate: new Promise<void>((r) => { open = r; }) });
+  await s.m.ensure(req("p1"));
+  const td = s.m.teardown("aaaaaaaa");
+  open();
+  await td;
+  await settle(s.m);
+  assert.deepEqual(s.calls.down, ["aaaaaaaa"]);
+  assert.equal(s.m.list()[0]!.state, "gone");
+  assert.ok(!s.states.some((x) => /aaaaaaaa:(ready|failed)/.test(x)), s.states.join(" | "));
+});
+
+test("takeOver while the holder is still provisioning", async () => {
+  let open!: () => void;
+  const s = setup({ upGate: new Promise<void>((r) => { open = r; }) });
+  await s.m.ensure(req("p1"));
+  const r = s.m.takeOver(req("p2"));
+  open();
+  assert.equal((await r).state, "provisioning");
+  await settle(s.m);
+  assert.deepEqual(s.calls.down, ["aaaaaaaa"]);
+  assert.deepEqual(s.m.list().map((l) => `${l.problemId}:${l.state}`), ["p1:gone", "p2:ready"]);
+  assert.ok(!s.states.some((x) => /aaaaaaaa:(ready|failed)/.test(x)), s.states.join(" | "));
 });
