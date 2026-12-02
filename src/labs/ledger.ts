@@ -33,5 +33,10 @@ export class Ledger {
     this.save();
   }
 
+  removePulledImages(refs: string[]): void {
+    this.images = this.images.filter((r) => !refs.includes(r));
+    this.save();
+  }
+
   pulledImages(): string[] { return [...this.images]; }
 }

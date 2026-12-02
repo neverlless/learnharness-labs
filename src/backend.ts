@@ -14,7 +14,7 @@ import { buildInstructions } from "./instructions.ts";
 
 export type Manager = Pick<LabManager,
   "ensure" | "takeOver" | "reset" | "check" | "connectLines" | "teardown" | "teardownAll" | "teardownIfInactive" |
-  "reconcile" | "reapIdle" | "list" | "addPulledImages" | "pulledImages">;
+  "reconcile" | "reapIdle" | "list" | "addPulledImages" | "removePulledImages" | "pulledImages">;
 export interface ManagerOptions { ep: Endpoint; templates: Map<string, LabTemplate>; templatesDir: string; ledgerPath: string; settings: () => Settings; onChange: () => void }
 export interface BackendDeps {
   createEndpoint?: (labsDir: string) => Promise<Endpoint>;
@@ -223,6 +223,7 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
         if (r.code === 0) removed.push(ref);
         else failed.push({ ref, error: r.timedOut ? "timed out" : r.stderr.trim() || `exit ${r.code}` });
       }
+      if (removed.length) m.removePulledImages(removed);
       return { removed, failed };
     },
     "settings.get": async () => { await init; return settings; },

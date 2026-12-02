@@ -48,6 +48,7 @@ export class LabManager {
 
   list(): LabRecord[] { return this.ledger.labs.map((r) => ({ ...r })); }
   addPulledImages(refs: string[]): void { this.ledger.addPulledImages(refs); }
+  removePulledImages(refs: string[]): void { this.ledger.removePulledImages(refs); }
   pulledImages(): string[] { return this.ledger.pulledImages(); }
 
   touch(problemId: string): void {

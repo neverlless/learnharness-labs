@@ -40,6 +40,7 @@ function fakeManager(labs: LabRecord[] = [lab()]) {
     reapIdle: rec("reapIdle") as Manager["reapIdle"],
     list: () => labs,
     addPulledImages: (refs) => { pulled = [...new Set([...pulled, ...refs])]; },
+    removePulledImages: (refs) => { pulled = pulled.filter((r) => !refs.includes(r)); },
     pulledImages: () => pulled,
   };
   return { m, calls, report, names: () => calls.map((c) => c.name) };
@@ -253,5 +254,15 @@ test("manager state changes emit labs-changed", async () => {
   await flush();
   onChange!();
   assert.deepEqual(s.reg.emits, [["labs-changed", {}]]);
+  await s.dispose();
+});
+
+test("successful prune removes the ref from pulledImages; next prune does not touch it", async () => {
+  const s = setup();
+  await s.call("labs.prepull");
+  assert.deepEqual(await s.call("labs.pruneImages"), { removed: [IMAGE], failed: [] });
+  assert.deepEqual(s.fm.m.pulledImages(), []);
+  assert.deepEqual(await s.call("labs.pruneImages"), { removed: [], failed: [] });
+  assert.equal(s.execCalls.filter((c) => c[3] === "rmi").length, 1);
   await s.dispose();
 });

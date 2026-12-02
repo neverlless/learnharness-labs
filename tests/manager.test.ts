@@ -276,3 +276,11 @@ test("takeOver while the holder is still provisioning", async () => {
   assert.deepEqual(s.m.list().map((l) => `${l.problemId}:${l.state}`), ["p1:gone", "p2:ready"]);
   assert.ok(!s.states.some((x) => /aaaaaaaa:(ready|failed)/.test(x)), s.states.join(" | "));
 });
+
+test("removePulledImages drops only the given refs and persists", () => {
+  const { m, mk } = setup();
+  m.addPulledImages(["a@sha256:1", "b@sha256:2"]);
+  m.removePulledImages(["a@sha256:1", "zzz"]);
+  assert.deepEqual(m.pulledImages(), ["b@sha256:2"]);
+  assert.deepEqual(mk().pulledImages(), ["b@sha256:2"]);
+});
