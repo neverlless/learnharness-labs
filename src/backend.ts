@@ -6,10 +6,9 @@ import type { CheckReport, Endpoint, LabRecord, Settings } from "./types.ts";
 import type { LabTemplate } from "./spec/schema.ts";
 import { imageVars, loadTemplates, ParamError, render, renderTask, resolveParams } from "./spec/load.ts";
 import { PRIMITIVES } from "./checks/primitives.ts";
-import { createOrbstackEndpoint, GuardError, orbstackExec, resolveBins } from "./runtime/guard.ts";
+import { cleanExec, createEndpoint, GuardError, resolveBins } from "./runtime/guard.ts";
 import { LabManager, type EnsureRequest } from "./labs/manager.ts";
 import { providerFor } from "./runtime/index.ts";
-import { createExec } from "./runtime/exec.ts";
 import { runChecks } from "./checks/run.ts";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, validateSettings } from "./labs/settings.ts";
 import { activeLabProblemId } from "./labs/problem-state.ts";
@@ -21,7 +20,7 @@ export type Manager = Pick<LabManager,
   "reconcile" | "reapIdle" | "list" | "addPulledImages" | "removePulledImages" | "pulledImages" | "touch">;
 export interface ManagerOptions { ep: Endpoint; templates: Map<string, LabTemplate>; templatesDir: string; ledgerPath: string; settings: () => Settings; onChange: () => void }
 export interface BackendDeps {
-  createEndpoint?: (labsDir: string) => Promise<Endpoint>;
+  createEndpoint?: (labsDir: string, settings: Settings) => Promise<Endpoint>;
   createManager?: (o: ManagerOptions) => Manager;
 }
 
@@ -61,10 +60,10 @@ function str(o: Record<string, unknown>, k: string): string {
   return v;
 }
 
-function defaultEndpoint(labsDir: string): Promise<Endpoint> {
+function defaultEndpoint(labsDir: string, s: Settings): Promise<Endpoint> {
   const home = homedir();
   const { missing: _m, ...bins } = resolveBins(home);
-  return createOrbstackEndpoint(orbstackExec(bins, home), home, labsDir);
+  return createEndpoint(cleanExec(bins, home), home, labsDir, { engine: s.engine, dockerSocket: s.dockerSocket, env: { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } });
 }
 
 /** Runs fn with a signal aborted by `outer` or after `ms`. setTimeout (not AbortSignal.timeout) so tests can fake it. */
@@ -87,7 +86,7 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
   let guardReasons: string[] = [];
   let ep: Endpoint | null = null;
   let manager: Manager | null = null;
-  const warn = (what: string, e: unknown) => { if (!ctx.signal.aborted) console.warn(`orbstack-labs: ${what}:`, e); };
+  const warn = (what: string, e: unknown) => { if (!ctx.signal.aborted) console.warn(`labs: ${what}:`, e); };
   const changed = () => { try { ctx.events.emit("labs-changed", {}); } catch (e) { warn("emit labs-changed", e); } };
 
   const chatExists = (chatId: string): boolean => {
@@ -102,7 +101,7 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
     try { settings = await loadSettings(ctx.dataDirectory); }
     catch (e) { problems.push(`settings.json ignored, using defaults: ${(e as Error).message}`); }
     try {
-      ep = await (deps.createEndpoint ?? defaultEndpoint)(labsDir);
+      ep = await (deps.createEndpoint ?? defaultEndpoint)(labsDir, settings);
       const opts: ManagerOptions = { ep, templates, templatesDir, ledgerPath: join(labsDir, "ledger.json"), settings: () => settings, onChange: changed };
       manager = deps.createManager ? deps.createManager(opts) : new LabManager(opts);
     } catch (e) {
@@ -185,7 +184,10 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
   const handlers: Record<string, (input: unknown) => unknown> = {
     "labs.preflight": async () => {
       await init;
-      const out: Record<string, unknown> = { ok: !!manager, reasons: [...guardReasons, ...problems], bins: ep?.bins ?? null, machinesAllowed: ep?.machinesAllowed ?? false, templates: [...templates.keys()] };
+      const out: Record<string, unknown> = {
+        ok: !!manager, reasons: [...guardReasons, ...problems], engine: ep ? { kind: ep.kind, socket: ep.socket } : null,
+        bins: ep?.bins ?? null, machinesAllowed: ep?.machinesAllowed ?? false, templates: [...templates.keys()],
+      };
       if (ep) {
         try {
           const { usedMiB, capMiB, freeDiskGiB } = await measureUsage(ep);
@@ -219,7 +221,7 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
       if (!manager || !lab || !t) return { lab, task: "", hints: [], connect: [] };
       const params = lab.params as Record<string, string | number>;
       const ready = lab.state === "ready";
-      const vars = { ...params, ...imageVars(t), labId: lab.labId, kubeconfig: lab.handle?.kubeconfig ?? "" };
+      const vars = { ...params, ...imageVars(t), labId: lab.labId, kubeconfig: lab.handle?.kubeconfig ?? "", dockerHost: `unix://${ep!.socket}` };
       return { lab, task: renderTask(t, params), hints: ready ? render(t.hints, vars) : [], connect: manager.connectLines(problemId) };
     },
     "labs.list": async () => { await init; return manager?.list() ?? []; },
@@ -300,14 +302,14 @@ export function createBackend(ctx: PluginBackendContext, deps: BackendDeps = {})
     clearInterval(timer);
     for (const u of unregister.splice(0).reverse()) { try { u(); } catch { /* host may have unregistered already */ } }
     await init;
-    try { await manager?.teardownAll(); } catch (e) { console.warn("orbstack-labs: teardown on cleanup:", e); }
+    try { await manager?.teardownAll(); } catch (e) { console.warn("labs: teardown on cleanup:", e); }
   })();
   ctx.cleanup(dispose);
   return dispose;
 }
 
 /** For scripts/selftest.mjs only: drives the real provision/check path outside the app. */
-export const __selftest = { resolveBins, orbstackExec, createOrbstackEndpoint, createExec, LabManager, loadTemplates, render, imageVars, providerFor, runChecks, PRIMITIVES };
+export const __selftest = { resolveBins, cleanExec, createEndpoint, LabManager, loadTemplates, render, imageVars, providerFor, runChecks, PRIMITIVES };
 
 export function activate(ctx: PluginBackendContext): void {
   createBackend(ctx);

@@ -19,8 +19,8 @@ task: |
   Find out what the web server actually serves and fix the script so the healthcheck
   passes again. The app is published on http://127.0.0.1:{{port}}.
 learnerConnect:
-  - "docker --context orbstack ps --filter label=io.lhlabs.lab={{labId}}"
-  - "docker --context orbstack exec -it ll-{{labId}}-web-1 sh"
+  - "docker -H {{dockerHost}} ps --filter label=io.lhlabs.lab={{labId}}"
+  - "docker -H {{dockerHost}} exec -it ll-{{labId}}-web-1 sh"
   - "curl http://127.0.0.1:{{port}}/healthz"
 checks:
   - {id: script-passes, check: cmd_succeeds, cmd: {in: web, argv: [sh, /etc/lab/healthcheck.sh]}, stdoutContains: ok,
@@ -29,7 +29,7 @@ checks:
      msg: "The script must probe the app's real health endpoint, not fake success"}
   - {id: reachable, check: http_probe, from: host, url: "http://127.0.0.1:{{port}}/healthz", contains: ok}
 hints:
-  - "docker --context orbstack inspect --format '{{json .State.Health}}' ll-{{labId}}-web-1"
+  - "docker -H {{dockerHost}} inspect --format '{{json .State.Health}}' ll-{{labId}}-web-1"
   - "Inside the container: ps, netstat -ltn, ls /www"
 solution:
   - in: web

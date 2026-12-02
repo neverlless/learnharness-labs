@@ -104,7 +104,7 @@ function validate(dir: string, folder: string, knownChecks?: readonly string[]):
     const params = resolveParams(t, {});
     const narrow = { ...params, ...imageVars(t) };
     render({ task: t.task, solution: t.solution }, narrow);
-    render({ setup: t.setup, health: t.health, checks: t.checks, learnerConnect: t.learnerConnect, hints: t.hints }, { ...narrow, kubeconfig: "", labId: "" });
+    render({ setup: t.setup, health: t.health, checks: t.checks, learnerConnect: t.learnerConnect, hints: t.hints }, { ...narrow, kubeconfig: "", labId: "", dockerHost: "" });
   } catch (e) { errs.push(e instanceof ParamError ? `bad param default: ${e.message}` : (e as Error).message); }
   return errs.length ? errs : t;
 }

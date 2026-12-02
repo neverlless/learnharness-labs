@@ -12,6 +12,7 @@ const session = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/sessi
 const IMAGE = "nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise<void>((r) => setImmediate(r)); };
 const res = (code = 0, stderr = "", stdout = ""): ExecResult => ({ code, stdout, stderr, timedOut: false, truncated: false });
+const SOCK = "/Users/u/.orbstack/run/docker.sock";
 const IMAGE2 = "busybox@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const absent = (argv: readonly string[]) => (argv[2] === "image" ? res(1, "No such image") : res());
 
@@ -49,7 +50,7 @@ function fakeManager(labs: LabRecord[] = [lab()]) {
   return { m, calls, report, names: () => calls.map((c) => c.name) };
 }
 
-function setup(o: { deps?: BackendDeps; manager?: ReturnType<typeof fakeManager>; exec?: (argv: readonly string[], bin: string) => ExecResult; orb?: boolean; images?: string[] } = {}) {
+function setup(o: { deps?: BackendDeps; manager?: ReturnType<typeof fakeManager>; exec?: (argv: readonly string[], bin: string) => ExecResult; orb?: boolean; images?: string[]; dataDirectory?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "lhl-be-"));
   cpSync(new URL("./fixtures/templates/good", import.meta.url), join(dir, "code/templates/good"), { recursive: true });
   if (o.images) {
@@ -60,7 +61,7 @@ function setup(o: { deps?: BackendDeps; manager?: ReturnType<typeof fakeManager>
   const sessions = new Map<string, unknown>();
   const ac = new AbortController();
   const ctx = {
-    manifest: { id: "orbstack-labs" }, directory: join(dir, "code"), dataDirectory: join(dir, "data"), signal: ac.signal,
+    manifest: { id: "labs" }, directory: join(dir, "code"), dataDirectory: o.dataDirectory ?? join(dir, "data"), signal: ac.signal,
     cleanup: (f: () => unknown) => reg.cleanups.push(f),
     learning: { getSession: (id: string) => { const v = sessions.get(id); if (v instanceof Error) throw v; return v ?? null; } },
     registerProblemType: (d: unknown) => { reg.problems.push(d); return () => {}; },
@@ -70,7 +71,7 @@ function setup(o: { deps?: BackendDeps; manager?: ReturnType<typeof fakeManager>
   } as unknown as PluginBackendContext;
   const fm = o.manager ?? fakeManager();
   const execCalls: string[][] = [];
-  const ep: Endpoint = { kind: "orbstack", bins: { docker: "/usr/local/bin/docker", ...(o.orb ? { orb: "/o/orb" } : {}) }, dockerArgs: ["--context", "orbstack"], machinesAllowed: true, labsDir: join(dir, "data/labs"),
+  const ep: Endpoint = { kind: "orbstack", socket: SOCK, memTotalMiB: 8192, bins: { docker: "/usr/local/bin/docker", ...(o.orb ? { orb: "/o/orb" } : {}) }, dockerArgs: ["-H", `unix://${SOCK}`], machinesAllowed: true, labsDir: join(dir, "data/labs"),
     exec: async (bin, argv) => { execCalls.push([bin, ...argv]); return o.exec ? o.exec(argv, bin) : res(); } };
   const deps: BackendDeps = o.deps ?? { createEndpoint: async () => ep, createManager: () => fm.m };
   const dispose = createBackend(ctx, deps);
@@ -173,13 +174,13 @@ test("turn-settled and record-changed tear down inactive labs; unknown shape kee
 });
 
 test("preflight failure: everything registered, ensure refused with reasons", async () => {
-  const s = setup({ deps: { createEndpoint: async () => { throw new GuardError(["docker context \"orbstack\" missing"]); } } });
+  const s = setup({ deps: { createEndpoint: async () => { throw new GuardError(["No local Docker engine found."]); } } });
   assert.equal(s.reg.problems.length, 1);
   assert.equal(s.reg.handlers.size, HANDLERS.length);
   const pf = await s.call("labs.preflight");
   assert.equal(pf.ok, false);
-  assert.deepEqual(pf.reasons, ["docker context \"orbstack\" missing"]);
-  assert.deepEqual(await s.call("labs.ensure", { chatId: "c", problemId: "p", template: "good", params: {} }), { state: "refused", reason: "docker context \"orbstack\" missing" });
+  assert.deepEqual(pf.reasons, ["No local Docker engine found."]);
+  assert.deepEqual(await s.call("labs.ensure", { chatId: "c", problemId: "p", template: "good", params: {} }), { state: "refused", reason: "No local Docker engine found." });
   await assert.rejects(s.call("labs.ensure", { chatId: "c", problemId: "p", template: "nope", params: {} }), /unknown lab template/);
   await assert.rejects(s.call("labs.ensure", { chatId: "c", problemId: "p", template: "good" }), /params/);
   await s.dispose();
@@ -240,9 +241,9 @@ test("prepull records pulled images; prune removes only those, never forced", as
   const r = await s.call("labs.pruneImages");
   assert.deepEqual(r, { removed: [], failed: [{ ref: IMAGE, error: "image is being used by running container" }] });
   assert.deepEqual(s.execCalls, [
-    ["/usr/local/bin/docker", "--context", "orbstack", "image", "inspect", "--format", "{{.Id}}", IMAGE],
-    ["/usr/local/bin/docker", "--context", "orbstack", "pull", IMAGE],
-    ["/usr/local/bin/docker", "--context", "orbstack", "rmi", IMAGE],
+    ["/usr/local/bin/docker", "-H", `unix://${SOCK}`, "image", "inspect", "--format", "{{.Id}}", IMAGE],
+    ["/usr/local/bin/docker", "-H", `unix://${SOCK}`, "pull", IMAGE],
+    ["/usr/local/bin/docker", "-H", `unix://${SOCK}`, "rmi", IMAGE],
   ]);
   await s.dispose();
 });
@@ -253,6 +254,16 @@ test("settings save validates and persists", async () => {
   await assert.rejects(s.call("settings.save", { memBudgetMiB: 10 }), /memBudgetMiB/);
   assert.equal((await s.call("settings.save", { idleTtlMin: 30 })).idleTtlMin, 30);
   assert.equal((await s.call("settings.get")).idleTtlMin, 30);
+  await s.dispose();
+});
+
+test("endpoint is created with the saved engine settings", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lhl-be-"));
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ engine: "colima", dockerSocket: "unix:///Users/u/.colima/default/docker.sock" }));
+  let seen: unknown;
+  const s = setup({ deps: { createEndpoint: async (_l, st) => { seen = st; throw new GuardError(["No running colima Docker engine found."]); } }, dataDirectory: dir });
+  assert.deepEqual((await s.call("labs.preflight")).engine, null);
+  assert.deepEqual(seen, { ...(await s.call("settings.get")), engine: "colima", dockerSocket: "unix:///Users/u/.colima/default/docker.sock" });
   await s.dispose();
 });
 
@@ -306,6 +317,7 @@ test("preflight reports usage and free budget, or why it is unknown", async () =
   const s = setup({ orb: true, exec: (argv, bin) => bin === "/o/orb" ? (argv[0] === "config" ? res(0, "", "8192\n") : res(0, "", "[]")) : res(0, "", stats) });
   const pf = await s.call("labs.preflight");
   assert.equal(pf.usageError, undefined);
+  assert.deepEqual(pf.engine, { kind: "orbstack", socket: SOCK });
   assert.deepEqual({ ...pf.usage, freeDiskGiB: 0 }, { usedMiB: 1024, capMiB: 8192, freeDiskGiB: 0, budgetMiB: 3072, availableMiB: 3072 });
   assert.ok(pf.usage.freeDiskGiB > 0);
   await s.dispose();

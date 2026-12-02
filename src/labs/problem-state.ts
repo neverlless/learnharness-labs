@@ -1,4 +1,4 @@
-export const PLUGIN_ID = "orbstack-labs";
+export const PLUGIN_ID = "labs";
 
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);

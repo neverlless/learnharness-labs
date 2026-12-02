@@ -1,6 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Endpoint } from "../types.ts";
 import { assertLabKubeconfig } from "./guard.ts";
@@ -23,13 +22,13 @@ function need(bin: string | undefined, name: string): string {
   return bin;
 }
 
-export function k3dProvider(home = homedir()): RuntimeProvider {
-  // k3d talks to the Docker API directly, so pin it to OrbStack's socket; ci keeps the runner's default.
+export function k3dProvider(): RuntimeProvider {
+  // k3d talks to the Docker API directly, so pin it to the endpoint's socket.
   // KUBECONFIG: `k3d cluster delete` rewrites the "default" kubeconfig regardless of create flags, so it must never be ~/.kube/config.
   const k3d = (ep: Endpoint, kubeconfig: string, argv: string[], timeoutMs: number, signal?: AbortSignal) =>
     ep.exec(need(ep.bins.k3d, "k3d"), argv, {
       timeoutMs, signal,
-      env: { KUBECONFIG: kubeconfig, ...(ep.kind === "orbstack" ? { DOCKER_HOST: `unix://${home}/.orbstack/run/docker.sock` } : {}) },
+      env: { KUBECONFIG: kubeconfig, DOCKER_HOST: `unix://${ep.socket}` },
     });
   const kubeconfigPath = (ep: Endpoint, labId: string) => join(ep.labsDir, labId, "kubeconfig");
 

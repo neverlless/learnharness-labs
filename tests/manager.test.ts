@@ -12,7 +12,7 @@ import type { Cmd, Endpoint, ExecResult, Settings } from "../src/types.ts";
 
 const good = parse(readFileSync(new URL("./fixtures/templates/good/lab.yaml", import.meta.url), "utf8")) as LabTemplate;
 const res = (stdout: string, code = 0): ExecResult => ({ code, stdout, stderr: "", timedOut: false, truncated: false });
-const ep: Endpoint = { kind: "ci", bins: { docker: "docker" }, dockerArgs: [], machinesAllowed: false, labsDir: "/nonexistent", exec: async () => { throw new Error("no exec in tests"); } };
+const ep: Endpoint = { kind: "docker", socket: "/var/run/docker.sock", memTotalMiB: 8192, bins: { docker: "docker" }, dockerArgs: ["-H", "unix:///var/run/docker.sock"], machinesAllowed: false, labsDir: "/nonexistent", exec: async () => { throw new Error("no exec in tests"); } };
 
 function setup(o: { owned?: string[]; run?: (c: Cmd) => ExecResult; upGate?: Promise<void>; settings?: Partial<Settings>; usage?: { usedMiB: number; capMiB: number; freeDiskGiB: number }; dir?: string; onDown?: (id: string) => Promise<void> } = {}) {
   const calls = { up: [] as string[], down: [] as string[], run: [] as Cmd[] };

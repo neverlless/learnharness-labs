@@ -34,10 +34,10 @@ test("running machines without a memory limit count as 2048 MiB each", () => {
   assert.ok(!r.ok && r.reason.includes("(assumed for 2 unlimited machines: 2048 MiB each)"), JSON.stringify(r));
 });
 
-const fake = (kind: "orbstack" | "ci"): { ep: Endpoint; calls: string[][] } => {
+const fake = (kind: Endpoint["kind"]): { ep: Endpoint; calls: string[][] } => {
   const calls: string[][] = [];
   const ep: Endpoint = {
-    kind, bins: { docker: "docker", orb: "orb" }, dockerArgs: kind === "ci" ? [] : ["--context", "orbstack"], machinesAllowed: true, labsDir: "/x",
+    kind, socket: "/s.sock", memTotalMiB: 6144, bins: { docker: "docker", orb: "orb" }, dockerArgs: ["-H", "unix:///s.sock"], machinesAllowed: true, labsDir: "/x",
     exec: async (bin, argv) => {
       calls.push([bin, ...argv]);
       const out = bin === "docker" ? fx("docker-stats.txt") : argv[0] === "config" ? "8192\n" : fx("orb-list.json");
@@ -50,21 +50,27 @@ const fake = (kind: "orbstack" | "ci"): { ep: Endpoint; calls: string[][] } => {
 test("measureUsage orbstack", async () => {
   const { ep, calls } = fake("orbstack");
   const u = await measureUsage(ep, tmpdir());
-  assert.deepEqual(calls[0], ["docker", "--context", "orbstack", "stats", "--no-stream", "--format", "{{json .}}"]);
+  assert.deepEqual(calls[0], ["docker", "-H", "unix:///s.sock", "stats", "--no-stream", "--format", "{{json .}}"]);
   assert.equal(u.capMiB, 8192);
   assert.equal(u.usedMiB, Math.round(11.16 + 1228.8 + 0.5 + 4096));
   assert.ok(u.freeDiskGiB > 0);
 });
 
-test("measureUsage ci skips orb", async () => {
-  const { ep, calls } = fake("ci");
+test("measureUsage on other engines uses docker info MemTotal and skips orb", async () => {
+  const { ep, calls } = fake("docker-desktop");
   const u = await measureUsage(ep, tmpdir());
   assert.ok(calls.every((c) => c[0] === "docker"));
-  assert.ok(u.capMiB > 0);
+  assert.equal(u.capMiB, 6144);
   assert.equal(u.usedMiB, Math.round(11.16 + 1228.8 + 0.5));
 });
 
-test("measureUsage non-ci without orb binary rejects", async () => {
+test("measureUsage without MemTotal rejects", async () => {
+  const { ep } = fake("colima");
+  ep.memTotalMiB = 0;
+  await assert.rejects(measureUsage(ep, tmpdir()), /MemTotal/);
+});
+
+test("measureUsage orbstack without orb binary rejects", async () => {
   const { ep } = fake("orbstack");
   delete ep.bins.orb;
   await assert.rejects(measureUsage(ep, tmpdir()), /orb binary/);
@@ -89,6 +95,11 @@ test("settings validation", () => {
   assert.throws(() => validateSettings({ memBudgetMiB: NaN }));
   assert.throws(() => validateSettings({ minFreeDiskGiB: Infinity }));
   assert.throws(() => validateSettings({ teardownOnConclude: "yes" }));
+  assert.equal(validateSettings({ engine: "colima", dockerSocket: "unix:///run/user/1000/docker.sock" }).engine, "colima");
+  assert.throws(() => validateSettings({ engine: "podman" }), /settings.engine/);
+  for (const bad of ["tcp://127.0.0.1:2375", "ssh://user@prod.example.com", "npipe:////./pipe/docker_engine", "/var/run/docker.sock", 1]) {
+    assert.throws(() => validateSettings({ dockerSocket: bad }), /settings.dockerSocket/);
+  }
 });
 
 test("settings load/save", async () => {

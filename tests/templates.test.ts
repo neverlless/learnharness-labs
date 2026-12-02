@@ -42,17 +42,18 @@ test("every template has setup or bootstrap, checks and a solution", () => {
 test("selftest argument parsing", async () => {
   // @ts-expect-error plain .mjs script without types
   const { parseArgs } = await import("../scripts/selftest.mjs");
-  assert.deepEqual(parseArgs(["--all"]), { endpoint: "orbstack", all: true, ids: [], help: false });
-  assert.deepEqual(parseArgs(["--endpoint", "ci", "compose-healthcheck"]).ids, ["compose-healthcheck"]);
+  assert.deepEqual(parseArgs(["--all"]), { engine: "auto", all: true, ids: [], help: false });
+  assert.deepEqual(parseArgs(["--engine", "colima", "compose-healthcheck"]), { engine: "colima", all: false, ids: ["compose-healthcheck"], help: false });
   assert.throws(() => parseArgs([]), /exactly one/);
   assert.throws(() => parseArgs(["--all", "x"]), /exactly one/);
-  assert.throws(() => parseArgs(["--endpoint", "docker", "--all"]), /orbstack or ci/);
+  assert.throws(() => parseArgs(["--engine", "ci", "--all"]), /--engine must be one of/);
+  assert.throws(() => parseArgs(["--endpoint", "ci", "--all"]), /unknown option/);
 });
 
 test("every rendered check carries the fields its primitive needs", async () => {
   const run = async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, truncated: false });
   for (const t of templates.values()) {
-    const vars = { ...resolveParams(t, {}), ...imageVars(t), labId: "deadbeef", kubeconfig: "/k" };
+    const vars = { ...resolveParams(t, {}), ...imageVars(t), labId: "deadbeef", kubeconfig: "/k", dockerHost: "unix:///s.sock" };
     for (const spec of render([...t.health, ...t.checks], vars)) {
       const o = await evaluate(spec, { run, probeImage: "busybox@sha256:x" }).catch((e: Error) => ({ ok: false, error: e.message }));
       assert.doesNotMatch(o.error ?? "", /missing field|missing cmd|must be in-cluster or host/, `${t.id}/${spec.id}`);
@@ -61,10 +62,17 @@ test("every rendered check carries the fields its primitive needs", async () => 
 });
 
 const tpl = (id: string) => templates.get(id)!;
-const rendered = (id: string) => { const t = tpl(id); return render(t, { ...resolveParams(t, {}), ...imageVars(t), labId: "deadbeef", kubeconfig: "/k" }); };
+const rendered = (id: string) => { const t = tpl(id); return render(t, { ...resolveParams(t, {}), ...imageVars(t), labId: "deadbeef", kubeconfig: "/k", dockerHost: "unix:///s.sock" }); };
 type AnyCheck = { cmd: { argv: string[] } } & Record<string, string>;
 const check = (id: string, cid: string) => rendered(id).checks.find((c) => c.id === cid) as unknown as AnyCheck;
 const sh = (script: string) => execFileSync("/bin/sh", ["-c", script], { encoding: "utf8" });
+
+test("learner docker commands target the detected engine socket", () => {
+  const r = rendered("compose-healthcheck");
+  const docker = [...r.learnerConnect, ...r.hints].filter((l) => l.startsWith("docker "));
+  assert.equal(docker.length, 3);
+  for (const l of docker) assert.ok(l.startsWith("docker -H unix:///s.sock "), l);
+});
 
 test("compose-healthcheck accepts 127.0.0.1 or localhost in the fixed script", () => {
   const argv = check("compose-healthcheck", "script-probes-app").cmd.argv;
@@ -92,7 +100,7 @@ test("nftables-allow-port probes the first IPv4 address from hostname -I", () =>
 test("k3d templates pre-pull busybox into the cluster during setup and wait for it", () => {
   for (const t of templates.values()) {
     if (t.runtime !== "k3d") continue;
-    const setup = render(t.setup, { ...resolveParams(t, {}), ...imageVars(t), labId: "deadbeef", kubeconfig: "/k" }).map((c) => ("kubectl" in c ? c.kubectl : []));
+    const setup = render(t.setup, { ...resolveParams(t, {}), ...imageVars(t), labId: "deadbeef", kubeconfig: "/k", dockerHost: "unix:///s.sock" }).map((c) => ("kubectl" in c ? c.kubectl : []));
     const busybox = t.images.find((i) => i.includes("busybox"))!;
     const pulls = setup.filter((a) => a.includes("run") && a.includes(`--image=${busybox}`));
     assert.ok(pulls.length > 0, `${t.id}: no pre-pull of ${busybox}`);

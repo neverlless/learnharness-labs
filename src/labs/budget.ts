@@ -34,8 +34,9 @@ export async function measureUsage(ep: Endpoint, home: string = os.homedir()): P
   let usedMiB = sumDockerStats(st.stdout);
   let capMiB: number;
   let assumedMachines = 0;
-  if (ep.kind === "ci") {
-    capMiB = Math.floor(os.totalmem() / 1048576);
+  if (ep.kind !== "orbstack") {
+    capMiB = ep.memTotalMiB;
+    if (!(capMiB > 0)) throw new Error("docker info reported no MemTotal; cannot measure the engine memory cap");
   } else {
     const orb = ep.bins.orb;
     if (!orb) throw new Error("orb binary not available; cannot measure OrbStack memory cap");

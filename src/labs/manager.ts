@@ -239,7 +239,7 @@ export class LabManager {
         await provider.down(ep, rec.labId).catch(() => {});
         this.setState(rec, "failed", (e as Error).message);
       }
-    })().catch((e) => console.warn(`orbstack-labs: provision of lab ${rec.labId}:`, e)).finally(() => this.jobs.delete(rec.labId));
+    })().catch((e) => console.warn(`labs: provision of lab ${rec.labId}:`, e)).finally(() => this.jobs.delete(rec.labId));
     this.jobs.set(rec.labId, { ac, done });
   }
 
@@ -261,7 +261,7 @@ export class LabManager {
   }
 
   private vars(r: LabRecord, t: LabTemplate): Record<string, string | number> {
-    return { ...(r.params as Record<string, string | number>), ...imageVars(t), labId: r.labId, kubeconfig: r.handle?.kubeconfig ?? "" };
+    return { ...(r.params as Record<string, string | number>), ...imageVars(t), labId: r.labId, kubeconfig: r.handle?.kubeconfig ?? "", dockerHost: `unix://${this.deps.ep.socket}` };
   }
 
   /** Runs fn after every earlier fn queued under the same key. */

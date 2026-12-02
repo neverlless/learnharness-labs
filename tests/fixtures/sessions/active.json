@@ -34,7 +34,7 @@
     "pluginProblem": {
      "protocolVersion": 1,
      "problemId": "lab-1",
-     "pluginId": "orbstack-labs",
+     "pluginId": "labs",
      "typeId": "lab"
     }
    },

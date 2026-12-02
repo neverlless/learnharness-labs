@@ -11,6 +11,7 @@ const orb = (ep: Endpoint) => {
 
 export const machineProvider: RuntimeProvider = {
   async up(ep, lab, signal) {
+    if (ep.kind !== "orbstack") throw new Error(`machine labs need OrbStack; the detected Docker engine is ${ep.kind}`);
     if (!ep.machinesAllowed) throw new Error("machine labs are disabled while OrbStack exposes machine ports to LAN (orb config set machines.expose_ports_to_lan false)");
     const name = labName(lab.labId);
     const { memMiB, cpus, diskMiB } = lab.template.footprint;

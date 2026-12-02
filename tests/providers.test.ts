@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
-import type { Endpoint, ExecOptions, ExecResult } from "../src/types.ts";
+import type { EngineKind, Endpoint, ExecOptions, ExecResult } from "../src/types.ts";
 import type { LabTemplate } from "../src/spec/schema.ts";
 import { providerFor, type LabContext } from "../src/runtime/index.ts";
 import { k3dProvider } from "../src/runtime/k3d.ts";
@@ -16,19 +16,24 @@ const DOCKER = "/opt/homebrew/bin/docker";
 const K3D = "/opt/homebrew/bin/k3d";
 const KUBECTL = "/opt/homebrew/bin/kubectl";
 const ORB = "/Users/u/.orbstack/bin/orb";
-const SOCK = { DOCKER_HOST: `unix://${HOME}/.orbstack/run/docker.sock` };
+const ORB_SOCK = `${HOME}/.orbstack/run/docker.sock`;
+const COLIMA_SOCK = `${HOME}/.colima/default/docker.sock`;
+const SOCK = { DOCKER_HOST: `unix://${ORB_SOCK}` };
+const H = ["-H", `unix://${ORB_SOCK}`];
 const NOT_OURS = ["user-vm", "user-api", "user-web", "ll-notahexid"];
 
 interface Call { bin: string; argv: string[]; opts: ExecOptions }
 type Reply = Partial<ExecResult> | ((c: Call) => Partial<ExecResult>);
 
-function setup(kind: "orbstack" | "ci" = "orbstack", replies: Reply[] = [], machinesAllowed = true) {
+function setup(kind: EngineKind = "orbstack", replies: Reply[] = [], machinesAllowed = true) {
   const calls: Call[] = [];
   const labsDir = mkdtempSync(join(tmpdir(), "ll-labs-"));
   const ep: Endpoint = {
     kind,
+    socket: kind === "orbstack" ? ORB_SOCK : COLIMA_SOCK,
+    memTotalMiB: 8192,
     bins: { docker: DOCKER, k3d: K3D, kubectl: KUBECTL, orb: ORB },
-    dockerArgs: kind === "orbstack" ? ["--context", "orbstack"] : [],
+    dockerArgs: ["-H", `unix://${kind === "orbstack" ? ORB_SOCK : COLIMA_SOCK}`],
     machinesAllowed,
     labsDir,
     exec: async (bin, argv, opts) => {
@@ -75,7 +80,7 @@ test("compose up renders labels/limits and runs scoped compose up", async () => 
   const h = await providerFor("compose").up(ep, ctx(tpl({ compose: "compose.yaml" }), { "compose.yaml": COMPOSE }), signal);
   const file = join(labsDir, ID, "compose.yaml");
   assert.deepEqual(calls.map((c) => [c.bin, c.argv]), [
-    [DOCKER, ["--context", "orbstack", "compose", "-p", `ll-${ID}`, "-f", file, "up", "-d", "--wait"]],
+    [DOCKER, [...H, "compose", "-p", `ll-${ID}`, "-f", file, "up", "-d", "--wait"]],
   ]);
   assert.equal(calls[0]!.opts.timeoutMs, 300000);
   assert.equal(calls[0]!.opts.signal, signal);
@@ -103,9 +108,9 @@ test("compose run/down/listOwned argv", async () => {
   await p.down(ep, ID);
   assert.deepEqual(await p.listOwned(ep), [ID, "ffffffff"]);
   assert.deepEqual(calls.map((c) => c.argv), [
-    ["--context", "orbstack", "compose", "-p", `ll-${ID}`, "exec", "-T", "web", "cat", "/etc/x"],
-    ["--context", "orbstack", "compose", "-p", `ll-${ID}`, "down", "-v", "--remove-orphans"],
-    ["--context", "orbstack", "ps", "-a", "--filter", "label=io.lhlabs.lab", "--format", '{{.Label "io.lhlabs.lab"}}'],
+    [...H, "compose", "-p", `ll-${ID}`, "exec", "-T", "web", "cat", "/etc/x"],
+    [...H, "compose", "-p", `ll-${ID}`, "down", "-v", "--remove-orphans"],
+    [...H, "ps", "-a", "--filter", "label=io.lhlabs.lab", "--format", '{{.Label "io.lhlabs.lab"}}'],
   ]);
   assert.deepEqual(calls.map((c) => c.opts.timeoutMs), [5000, 120000, 30000]);
   await assert.rejects(p.run(ep, h, { kubectl: ["get", "pods"] }, { timeoutMs: 5000 }), /kubectl/);
@@ -121,8 +126,8 @@ test("compose exec/down pass the lab's compose.yaml when it exists", async () =>
   await p.run(ep, { labId: ID, runtime: "compose", shellTarget: "web", ports: [] }, { in: "web", argv: ["true"] }, { timeoutMs: 5000 });
   await p.down(ep, ID);
   assert.deepEqual(calls.map((c) => c.argv), [
-    ["--context", "orbstack", "compose", "-p", `ll-${ID}`, "-f", file, "exec", "-T", "web", "true"],
-    ["--context", "orbstack", "compose", "-p", `ll-${ID}`, "-f", file, "down", "-v", "--remove-orphans"],
+    [...H, "compose", "-p", `ll-${ID}`, "-f", file, "exec", "-T", "web", "true"],
+    [...H, "compose", "-p", `ll-${ID}`, "-f", file, "down", "-v", "--remove-orphans"],
   ]);
 });
 
@@ -132,7 +137,7 @@ const K3D_TPL = tpl({ runtime: "k3d", runtimeOptions: { servers: 1, agents: 2, k
 
 test("k3d up creates scoped cluster, writes and guards kubeconfig", async () => {
   const { ep, calls, labsDir } = setup("orbstack", [{}, { stdout: kubeconfig("https://127.0.0.1:1") }]);
-  const h = await k3dProvider(HOME).up(ep, ctx(K3D_TPL), signal);
+  const h = await k3dProvider().up(ep, ctx(K3D_TPL), signal);
   const port = h.ports[0]!.host;
   assert.ok(port > 0);
   const kc = join(labsDir, ID, "kubeconfig");
@@ -150,20 +155,20 @@ test("k3d up creates scoped cluster, writes and guards kubeconfig", async () => 
 
 test("k3d up fails closed on remote kubeconfig server", async () => {
   const { ep } = setup("orbstack", [{}, { stdout: kubeconfig("https://10.0.0.5:6443") }]);
-  await assert.rejects(k3dProvider(HOME).up(ep, ctx(K3D_TPL), signal), GuardError);
+  await assert.rejects(k3dProvider().up(ep, ctx(K3D_TPL), signal), GuardError);
 });
 
-test("k3d on ci endpoint passes no DOCKER_HOST", async () => {
-  const { ep, calls, labsDir } = setup("ci", [{}, { stdout: kubeconfig("https://0.0.0.0:6443") }]);
-  await k3dProvider(HOME).up(ep, ctx(K3D_TPL), signal);
-  for (const c of calls) assert.deepEqual(c.opts.env, { KUBECONFIG: join(labsDir, ID, "kubeconfig") });
+test("k3d on another engine pins DOCKER_HOST to that engine's socket", async () => {
+  const { ep, calls, labsDir } = setup("colima", [{}, { stdout: kubeconfig("https://0.0.0.0:6443") }]);
+  await k3dProvider().up(ep, ctx(K3D_TPL), signal);
+  for (const c of calls) assert.deepEqual(c.opts.env, { DOCKER_HOST: `unix://${COLIMA_SOCK}`, KUBECONFIG: join(labsDir, ID, "kubeconfig") });
 });
 
 test("k3d run/down/listOwned argv", async () => {
   const { ep, calls, labsDir } = setup("orbstack", [{}, {}, {}, {
     stdout: JSON.stringify([...NOT_OURS, `ll-${ID}`].map((name) => ({ name, nodes: [] }))),
   }]);
-  const p = k3dProvider(HOME);
+  const p = k3dProvider();
   const kc = join(labsDir, ID, "kubeconfig");
   mkdirSync(join(labsDir, ID));
   writeFileSync(kc, kubeconfig("https://127.0.0.1:41000"));
@@ -174,7 +179,7 @@ test("k3d run/down/listOwned argv", async () => {
   assert.deepEqual(await p.listOwned(ep), [ID]);
   assert.deepEqual(calls.map((c) => [c.bin, c.argv]), [
     [KUBECTL, ["--kubeconfig", kc, "get", "pods", "-A"]],
-    [DOCKER, ["--context", "orbstack", "exec", `k3d-ll-${ID}-agent-1`, "crictl", "ps"]],
+    [DOCKER, [...H, "exec", `k3d-ll-${ID}-agent-1`, "crictl", "ps"]],
     [K3D, ["cluster", "delete", `ll-${ID}`]],
     [K3D, ["cluster", "list", "-o", "json"]],
   ]);
@@ -191,7 +196,7 @@ test("k3d run refuses a kubeconfig pointing off-host", async () => {
   mkdirSync(join(labsDir, ID));
   writeFileSync(join(labsDir, ID, "kubeconfig"), kubeconfig("https://prod.example.com:6443"));
   const h = { labId: ID, runtime: "k3d" as const, shellTarget: "", ports: [] };
-  await assert.rejects(k3dProvider(HOME).run(ep, h, { kubectl: ["get", "ns"] }, { timeoutMs: 1 }), GuardError);
+  await assert.rejects(k3dProvider().run(ep, h, { kubectl: ["get", "ns"] }, { timeoutMs: 1 }), GuardError);
   assert.equal(calls.length, 0);
 });
 
@@ -203,6 +208,13 @@ test("machine up refused while LAN exposure is on", async () => {
   const { ep, calls } = setup("orbstack", [], false);
   await assert.rejects(providerFor("machine").up(ep, ctx(M_TPL, { "cloud-init.yaml": "#cloud-config\n" }), signal),
     { message: "machine labs are disabled while OrbStack exposes machine ports to LAN (orb config set machines.expose_ports_to_lan false)" });
+  assert.equal(calls.length, 0);
+});
+
+test("machine up refused on a non-OrbStack engine", async () => {
+  const { ep, calls } = setup("docker-desktop", [], false);
+  await assert.rejects(providerFor("machine").up(ep, ctx(M_TPL, { "cloud-init.yaml": "#cloud-config\n" }), signal),
+    { message: "machine labs need OrbStack; the detected Docker engine is docker-desktop" });
   assert.equal(calls.length, 0);
 });
 
@@ -240,5 +252,5 @@ test("down validates labId and fails on real errors", async () => {
 
 test("down treats not-found as success", async () => {
   const { ep } = setup("orbstack", [{ code: 1, stderr: "FATA[0000] No nodes found for given cluster" }]);
-  await k3dProvider(HOME).down(ep, ID);
+  await k3dProvider().down(ep, ID);
 });

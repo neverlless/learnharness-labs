@@ -3,21 +3,22 @@ import type { Endpoint, LabRecord } from "../types.ts";
 import { fence } from "./model.ts";
 
 interface Usage { usedMiB: number; capMiB: number; freeDiskGiB: number; budgetMiB: number; availableMiB: number }
-interface Preflight { ok: boolean; reasons: string[]; bins: Endpoint["bins"] | null; machinesAllowed: boolean; templates: string[]; usage?: Usage; usageError?: string }
+interface Preflight { ok: boolean; reasons: string[]; engine?: { kind: Endpoint["kind"]; socket: string } | null; bins: Endpoint["bins"] | null; machinesAllowed: boolean; templates: string[]; usage?: Usage; usageError?: string }
 interface Outcome { pulled?: string[]; removed?: string[]; failed: { ref: string; error: string }[] }
 
 const BINS = ["docker", "kubectl", "k3d", "orb"] as const;
 
 /** Pure: status markdown for labs.preflight. */
 export function preflightMarkdown(p: Preflight): string {
-  const out = [p.ok ? `**OrbStack ready.** ${p.templates.length} lab template(s) available.` : "**Labs are unavailable.**"];
+  const out = [p.ok ? `**Docker engine ready.** ${p.templates.length} lab template(s) available.` : "**Labs are unavailable.**"];
+  if (p.engine) out.push(`Engine: ${p.engine.kind} (\`unix://${p.engine.socket}\`)`);
   if (p.reasons.length) out.push(fence(p.reasons.join("\n")));
   const u = p.usage;
-  if (u) out.push(`Free lab budget: ${u.availableMiB} of ${u.budgetMiB} MiB (OrbStack memory ${u.usedMiB} / ${u.capMiB} MiB used, ${u.freeDiskGiB.toFixed(1)} GiB disk free).`);
+  if (u) out.push(`Free lab budget: ${u.availableMiB} of ${u.budgetMiB} MiB (engine memory ${u.usedMiB} / ${u.capMiB} MiB used, ${u.freeDiskGiB.toFixed(1)} GiB disk free).`);
   else if (p.usageError) out.push("Resource usage unavailable:", fence(p.usageError));
-  const missing = p.bins ? BINS.filter((b) => !p.bins![b]) : [];
+  const missing = p.bins ? BINS.filter((b) => !p.bins![b] && (b !== "orb" || p.engine?.kind === "orbstack")) : [];
   if (missing.length) out.push(`Missing binaries: ${missing.join(", ")}`);
-  if (p.bins?.orb && !p.machinesAllowed) {
+  if (p.engine?.kind === "orbstack" && p.bins?.orb && !p.machinesAllowed) {
     out.push("Machine labs are disabled while OrbStack exposes machine ports to the LAN. To allow them, run:", fence("orb config set machines.expose_ports_to_lan false"));
   }
   return out.join("\n\n");

@@ -97,9 +97,14 @@ test("observationsModel handles notReady and garbage", () => {
 
 test("preflightMarkdown lists missing binaries and the LAN fix", async () => {
   const { preflightMarkdown } = await import("../src/ui/dashboard.ts");
-  const md = preflightMarkdown({ ok: true, reasons: [], bins: { docker: "/d", orb: "/o" }, machinesAllowed: false, templates: ["a"] });
+  const orb = { kind: "orbstack" as const, socket: "/Users/u/.orbstack/run/docker.sock" };
+  const md = preflightMarkdown({ ok: true, reasons: [], engine: orb, bins: { docker: "/d", orb: "/o" }, machinesAllowed: false, templates: ["a"] });
+  assert.ok(md.includes("Engine: orbstack (`unix:///Users/u/.orbstack/run/docker.sock`)"), md);
   assert.ok(md.includes("Missing binaries: kubectl, k3d"));
   assert.ok(md.includes("```\norb config set machines.expose_ports_to_lan false\n```"));
+  // the LAN fix and the orb binary are OrbStack-only
+  assert.ok(!preflightMarkdown({ ok: true, reasons: [], engine: { kind: "colima", socket: "/s" }, bins: { docker: "/d", orb: "/o" }, machinesAllowed: false, templates: [] }).includes("LAN"));
+  assert.match(preflightMarkdown({ ok: true, reasons: [], engine: { kind: "colima", socket: "/s" }, bins: { docker: "/d" }, machinesAllowed: false, templates: [] }), /Missing binaries: kubectl, k3d$/);
   assert.ok(!preflightMarkdown({ ok: true, reasons: [], bins: { docker: "/d", kubectl: "/k", k3d: "/k3", orb: "/o" }, machinesAllowed: true, templates: [] }).includes("LAN"));
   assert.match(preflightMarkdown({ ok: false, reasons: ["docker CLI not found"], bins: null, machinesAllowed: false, templates: [] }), /unavailable[\s\S]*docker CLI not found/);
 });
@@ -108,7 +113,7 @@ test("preflightMarkdown shows the free lab budget or why it is unknown", async (
   const { preflightMarkdown } = await import("../src/ui/dashboard.ts");
   const base = { ok: true, reasons: [], bins: { docker: "/d", kubectl: "/k", k3d: "/k3", orb: "/o" }, machinesAllowed: true, templates: ["a"] };
   const md = preflightMarkdown({ ...base, usage: { usedMiB: 3000, capMiB: 8192, freeDiskGiB: 42.25, budgetMiB: 3072, availableMiB: 3072 } });
-  assert.ok(md.includes("Free lab budget: 3072 of 3072 MiB (OrbStack memory 3000 / 8192 MiB used, 42.3 GiB disk free)."), md);
+  assert.ok(md.includes("Free lab budget: 3072 of 3072 MiB (engine memory 3000 / 8192 MiB used, 42.3 GiB disk free)."), md);
   assert.ok(preflightMarkdown({ ...base, usageError: "docker stats failed: boom" }).includes("Resource usage unavailable:\n\n```\ndocker stats failed: boom\n```"));
 });
 

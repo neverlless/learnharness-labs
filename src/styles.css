@@ -1,4 +1,4 @@
-/* orbstack-labs styles */
+/* labs styles */
 .ll-editor, .ll-dashboard { display: flex; flex-direction: column; gap: 0.75rem; }
 .ll-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .ll-table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }

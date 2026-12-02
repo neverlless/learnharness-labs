@@ -5,7 +5,7 @@ import { activeLabProblemId, PLUGIN_ID } from "../src/labs/problem-state.ts";
 
 const load = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/sessions/${n}.json`, import.meta.url), "utf8")).messages;
 
-test("PLUGIN_ID", () => assert.equal(PLUGIN_ID, "orbstack-labs"));
+test("PLUGIN_ID", () => assert.equal(PLUGIN_ID, "labs"));
 test("active lab problem", () => assert.equal(activeLabProblemId(load("active")), "lab-1"));
 test("clean conclude frees", () => assert.equal(activeLabProblemId(load("concluded")), null));
 test("dismissal marker frees", () => assert.equal(activeLabProblemId(load("dismissed")), null));

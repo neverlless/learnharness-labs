@@ -1,16 +1,16 @@
-# orbstack-labs
+# labs
 
-A LearnHarness community plugin that provisions hands-on infrastructure labs in your local [OrbStack](https://orbstack.dev) for practice sessions. The tutor poses a problem, the plugin builds a broken environment, you fix it in your own terminal, and a Check button verifies the result.
+A LearnHarness community plugin that provisions hands-on infrastructure labs on your local Docker engine for practice sessions. The tutor poses a problem, the plugin builds a broken environment, you fix it in your own terminal, and a Check button verifies the result.
 
 ## Safety: read this first
 
-This plugin **runs Docker containers, k3d (Kubernetes) clusters and OrbStack Linux machines on your computer.**
+This plugin **runs Docker containers, k3d (Kubernetes) clusters and, on OrbStack, Linux machines on your computer.**
 
 - It touches only objects it created: names `ll-<8hex>-*` and labels `io.lhlabs.*`. Cleanup never uses unfiltered prune/stop/delete.
 - It never uses or modifies your default kubeconfig. Each k3d cluster gets its own per-lab `KUBECONFIG`, and the ambient `KUBECONFIG` is ignored.
-- Docker is pinned to the OrbStack context; other Docker endpoints are refused.
+- Docker is pinned to one local engine socket (`docker -H unix://...` on every call). It is auto-detected from the well-known sockets of OrbStack, Docker Desktop, Colima, Rancher Desktop and Docker on Linux, or chosen in the plugin settings (engine, optional `unix://` socket path). Ambient `DOCKER_HOST`/`DOCKER_CONTEXT` are ignored, and remote endpoints (`tcp://`, `ssh://`) are refused.
 - Published ports are bound to `127.0.0.1` only.
-- Machine labs (nftables, systemd) are refused while OrbStack exposes machine ports to your LAN. Turn that off with:
+- Machine labs (nftables, systemd) need OrbStack and are refused on other engines, and while OrbStack exposes machine ports to your LAN. Turn that off with:
 
 ```
 orb config set machines.expose_ports_to_lan false
@@ -23,7 +23,7 @@ Reconcile (at startup and every 5 minutes) removes any `ll-` lab object that is 
 ## Requirements
 
 - LearnHarness 0.7.0 or newer
-- macOS with [OrbStack](https://orbstack.dev)
+- A local Docker engine: [OrbStack](https://orbstack.dev), [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Colima](https://github.com/abiosoft/colima), [Rancher Desktop](https://rancherdesktop.io) or Docker on Linux. OrbStack additionally enables the Linux-machine labs.
 - [`k3d`](https://k3d.io) and `kubectl` for the Kubernetes labs (`brew install k3d kubectl`)
 - Node.js 24 to build from source
 
@@ -33,7 +33,7 @@ Reconcile (at startup and every 5 minutes) removes any `ll-` lab object that is 
 npm ci && npm run build
 ```
 
-Copy the resulting `dist/` to `<learning data>/plugins/orbstack-labs/dist/` (or clone this repo to `<learning data>/plugins/orbstack-labs/` and build there), then enable the plugin in LearnHarness.
+Copy the resulting `dist/` to `<learning data>/plugins/labs/dist/` (or clone this repo to `<learning data>/plugins/labs/` and build there), then enable the plugin in LearnHarness.
 
 ## Labs
 
@@ -51,10 +51,11 @@ A lab is a directory under `templates/<id>/` with a `lab.yaml` (runtime, digest-
 
 ```
 npm run build
-npm run selftest -- --endpoint orbstack <id>
+npm run selftest -- <id>                    # auto-detected engine
+npm run selftest -- --engine colima <id>    # or a specific one
 ```
 
-This creates real containers, clusters or machines, so run it on a machine where that is fine. CI runs `node scripts/selftest.mjs --endpoint ci --all` on a plain Docker host with k3d (machine labs are skipped there).
+This creates real containers, clusters or machines, so run it on a machine where that is fine. Machine labs are skipped unless the engine is OrbStack with LAN exposure off. CI runs `node scripts/selftest.mjs --engine docker --all` on a plain Docker host with k3d (machine labs are skipped there).
 
 ## License
 

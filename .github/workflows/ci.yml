@@ -20,4 +20,4 @@ jobs:
       - name: Install k3d
         run: curl -sSfL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | TAG=v5.9.0 bash
       - name: Selftest all cluster and compose labs
-        run: node scripts/selftest.mjs --endpoint ci --all
+        run: node scripts/selftest.mjs --engine docker --all
