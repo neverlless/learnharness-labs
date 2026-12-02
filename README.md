@@ -18,6 +18,8 @@ orb config set machines.expose_ports_to_lan false
 
 One lab runs at a time, within a memory and free-disk budget (adjustable in the plugin settings).
 
+Reconcile (at startup and every 5 minutes) removes any `ll-` lab object that is not in this LearnHarness profile's lab ledger. Run only one LearnHarness profile with this plugin at a time, and do not run the selftest while the app is running: each would remove the other's labs.
+
 ## Requirements
 
 - LearnHarness 0.7.0 or newer
