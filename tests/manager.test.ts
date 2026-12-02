@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -160,6 +160,26 @@ test("check: learner miss sets firstFailure, not envBroken", async () => {
   const r = await m.check("p1", new AbortController().signal);
   assert.equal(r.envBroken, false);
   assert.equal(r.firstFailure, "svc-exists");
+});
+
+test("check: retrying learner miss that outlasts the budget is a miss, not envBroken", async () => {
+  let ticking = false;
+  const { m } = setup({ run: (c) => {
+    if (ticking) mock.timers.tick(20000);
+    return "kubectl" in c && c.kubectl[0] === "get" && c.kubectl[1] !== "--raw" ? { ...res("", 1), stderr: "Error from server (NotFound)" } : res("ok");
+  } });
+  await m.ensure(req("p1"));
+  await settle(m);
+  const check = good.checks[0]!;
+  check.retry = { times: 100, intervalS: 1 };
+  mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  ticking = true;
+  try {
+    const r = await m.check("p1", new AbortController().signal);
+    assert.equal(r.envBroken, false);
+    assert.equal(r.firstFailure, "svc-exists");
+    assert.equal(r.checks[0]!.error, undefined);
+  } finally { mock.timers.reset(); delete check.retry; }
 });
 
 test("provisioning failure downs the lab and marks failed", async () => {

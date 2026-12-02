@@ -50,12 +50,19 @@ test("observe adds extra read on failure", async () => {
   assert.equal(o[0]!.observed, '{"app":"x"}');
 });
 
-test("total budget exhaustion", async () => {
+test("budget exhausted after retries keeps the last learner miss", async () => {
   const f = fake(() => res("", 1, "NotFound"));
-  const o = await f.go([{ id: "a", check: "resource_exists", kind: "pod", ns: "n", name: "x", retry: { times: 100, intervalS: 1 } }],
+  const o = await f.go([{ id: "a", check: "resource_exists", kind: "pod", ns: "n", name: "x", msg: "no pod", retry: { times: 100, intervalS: 1 } }],
     { totalMs: 30, sleep: () => new Promise((r) => setTimeout(r, 20)) });
-  assert.equal(o[0]!.error, "time budget exceeded");
+  assert.deepEqual(o, [{ id: "a", ok: false, msg: "no pod" }]);
   assert.ok(f.calls.length < 100);
+});
+
+test("budget exhausted before any attempt is an error", async () => {
+  const f = fake(() => res("ok"));
+  const o = await f.go([{ id: "a", check: "k8s_api_ready" }], { totalMs: 0 });
+  assert.deepEqual(o, [{ id: "a", ok: false, error: "time budget exceeded" }]);
+  assert.equal(f.calls.length, 0);
 });
 
 test("http_probe host refuses non-127.0.0.1, no request", async () => {
@@ -75,6 +82,22 @@ test("in-cluster http_probe: busybox pod via kubectl; error without probeImage",
   const argv = (f.calls[0] as { kubectl: string[] }).kubectl;
   assert.match(argv[1]!, /^ll-probe-[0-9a-f]{6}$/);
   assert.ok(argv.includes("--image=busybox@sha256:abc") && argv.includes("lab"));
+});
+
+test("in-cluster http_probe: wget failure is a miss, other kubectl run failures are errors", async () => {
+  const spec = { id: "r", check: "http_probe", from: "in-cluster", ns: "lab", url: "http://web.lab:80", contains: "nginx" };
+  const go = (r: ExecResult) => fake(() => r).go([spec], { probeImage: "busybox@sha256:abc" });
+  const miss = (await go(res("", 1, "wget: can't connect to remote host (10.43.0.10): Connection refused\npod lab/ll-probe-abc terminated (Error)")))[0]!;
+  assert.equal(miss.ok, false);
+  assert.equal(miss.error, undefined);
+  assert.match(miss.observed!, /Connection refused/);
+  for (const stderr of ['Error from server (Forbidden): pods "ll-probe-abc" is forbidden: exceeded quota', "error: timed out waiting for the condition",
+    'Error from server (InternalError): Internal error occurred', "pod lab/ll-probe-abc ErrImagePull"]) {
+    const o = (await go(res("", 1, stderr)))[0]!;
+    assert.equal(o.ok, false);
+    assert.equal(o.error, stderr);
+  }
+  assert.equal((await go({ ...res("", null), timedOut: true }))[0]!.error, "timed out");
 });
 
 test("observed capped at 8 KiB; compose/machine run in lab", async () => {

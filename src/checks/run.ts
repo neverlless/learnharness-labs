@@ -23,7 +23,7 @@ export async function runChecks(p: RunChecksParams): Promise<Observation[]> {
     let o: Observation = { id: spec.id, ok: false, error: "time budget exceeded" };
     for (let i = 0; i < times; i++) {
       const left = deadline - Date.now();
-      if (left <= 0) { o = { id: spec.id, ok: false, error: "time budget exceeded" }; break; }
+      if (left <= 0) break; // keeps the last attempt's outcome; the error stands only if none ran
       const run = (cmd: Parameters<RunChecksParams["provider"]["run"]>[2]) =>
         p.provider.run(p.ep, p.handle, cmd, { timeoutMs: Math.min(p.perCheckMs, left), signal: p.signal });
       try {

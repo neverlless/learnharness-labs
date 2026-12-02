@@ -53,8 +53,10 @@ const prims: Record<string, (s: S, c: Ctx) => Promise<Outcome>> = {
     if (s.from !== "in-cluster") return { ok: false, error: `http_probe: "from" must be in-cluster or host` };
     if (!probeImage) return { ok: false, error: "in-cluster http_probe needs a probe image (busybox) in template images" };
     const r = await run(kubectl("run", `ll-probe-${randomBytes(3).toString("hex")}`, "--rm", "-i", "--restart=Never", `--image=${probeImage}`, "-n", str(s, "ns"), "--", "wget", "-qO-", "-T3", url));
-    if (r.code !== 0) return { ok: false, observed: r.stderr.trim() || undefined, error: bad(r) };
-    return { ok: r.stdout.includes(contains), observed: r.stdout };
+    if (r.code === 0) return { ok: r.stdout.includes(contains), observed: r.stdout };
+    // only the probe pod exiting non-zero (wget failed) is the learner's miss; admission, RBAC, image pull, API errors are not
+    const out = `${r.stderr}\n${r.stdout}`.trim();
+    return !bad(r) && /terminated \(Error\)|\bwget: /.test(out) ? { ok: false, observed: out } : fail(r);
   },
   async cmd_succeeds(s, { run }) {
     const cmd = s.cmd as Cmd | undefined;
