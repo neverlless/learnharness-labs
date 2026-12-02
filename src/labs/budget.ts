@@ -1,0 +1,52 @@
+import { statfs } from "node:fs/promises";
+import os from "node:os";
+import type { Endpoint, Settings } from "../types.ts";
+
+export interface Usage { usedMiB: number; capMiB: number; freeDiskGiB: number }
+export const HEADROOM_MIB = 1024;
+const T = 15_000;
+const UNITS: Record<string, number> = { b: 1 / 1048576, kb: 1000 / 1048576, kib: 1 / 1024, mb: 1e6 / 1048576, mib: 1, gb: 1e9 / 1048576, gib: 1024 };
+
+/** "1.2GiB / 7.8GiB" or "11.16MiB" -> MiB of the first (used) figure. */
+export function parseMemUsage(s: string): number {
+  const m = /^\s*([\d.]+)\s*([A-Za-z]+)/.exec(s);
+  const f = m ? UNITS[m[2]!.toLowerCase()] : undefined;
+  if (!m || f === undefined) throw new Error(`unparseable MemUsage: ${s}`);
+  return Number(m[1]) * f;
+}
+
+export function sumDockerStats(out: string): number {
+  return out.split("\n").filter((l) => l.trim()).reduce((a, l) => a + parseMemUsage(JSON.parse(l).MemUsage), 0);
+}
+
+export function sumRunningMachines(out: string): number {
+  const list = JSON.parse(out) as { state?: string; config?: { memory_limit_mib?: number } }[];
+  return list.filter((m) => m.state === "running").reduce((a, m) => a + (m.config?.memory_limit_mib ?? 0), 0);
+}
+
+export async function measureUsage(ep: Endpoint, home: string = os.homedir()): Promise<Usage> {
+  const st = await ep.exec(ep.bins.docker, [...ep.dockerArgs, "stats", "--no-stream", "--format", "{{json .}}"], { timeoutMs: T });
+  if (st.code !== 0) throw new Error(`docker stats failed: ${st.stderr.trim()}`);
+  let usedMiB = sumDockerStats(st.stdout);
+  let capMiB: number;
+  if (ep.kind === "ci" || !ep.bins.orb) {
+    capMiB = Math.floor(os.totalmem() / 1048576);
+  } else {
+    const cfg = await ep.exec(ep.bins.orb, ["config", "get", "memory_mib"], { timeoutMs: T });
+    capMiB = Number(cfg.stdout.trim());
+    if (cfg.code !== 0 || !Number.isFinite(capMiB) || capMiB <= 0) throw new Error(`orb config get memory_mib failed: ${cfg.stderr.trim() || cfg.stdout.trim()}`);
+    const ls = await ep.exec(ep.bins.orb, ["list", "-f", "json"], { timeoutMs: T });
+    if (ls.code !== 0) throw new Error(`orb list failed: ${ls.stderr.trim()}`);
+    usedMiB += sumRunningMachines(ls.stdout);
+  }
+  const d = await statfs(home);
+  return { usedMiB: Math.round(usedMiB), capMiB, freeDiskGiB: (d.bavail * d.bsize) / 2 ** 30 };
+}
+
+export function admit(footprintMiB: number, u: Usage, s: Settings): { ok: true } | { ok: false; reason: string } {
+  if (footprintMiB > s.memBudgetMiB) return { ok: false, reason: `needs ${footprintMiB} MiB, exceeds memory budget ${s.memBudgetMiB} MiB` };
+  const avail = u.capMiB - u.usedMiB - HEADROOM_MIB;
+  if (footprintMiB > avail) return { ok: false, reason: `needs ${footprintMiB} MiB, available ${avail} MiB (cap ${u.capMiB}, used ${u.usedMiB}, headroom ${HEADROOM_MIB})` };
+  if (u.freeDiskGiB < s.minFreeDiskGiB) return { ok: false, reason: `free disk ${u.freeDiskGiB.toFixed(1)} GiB is below required ${s.minFreeDiskGiB} GiB` };
+  return { ok: true };
+}
