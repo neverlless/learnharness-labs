@@ -182,6 +182,40 @@ test("check: retrying learner miss that outlasts the budget is a miss, not envBr
   } finally { mock.timers.reset(); delete check.retry; }
 });
 
+test("a throwing state save after provisioning does not cause an unhandled rejection", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  const warn = mock.method(console, "warn", () => {});
+  try {
+    const provider: RuntimeProvider = {
+      async up() { throw new Error("up failed"); }, async run() { return res("ok"); }, async down() {}, async listOwned() { return []; },
+    };
+    const m: LabManager = new LabManager({
+      ep, templates: new Map([["good", good]]), templatesDir: "/tpl", ledgerPath: join(mkdtempSync(join(tmpdir(), "lhl-mgr-")), "ledger.json"),
+      settings: () => DEFAULT_SETTINGS, providerFor: () => provider, measure: async () => ({ usedMiB: 0, capMiB: 16384, freeDiskGiB: 100 }),
+      onChange: () => { if (m.list().some((r) => r.state === "failed")) throw new Error("disk full"); },
+    });
+    await m.ensure(req("p1"));
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    assert.deepEqual(unhandled, []);
+    assert.ok(warn.mock.calls.some((c) => /provision of lab/.test(String(c.arguments[0]))));
+  } finally { process.off("unhandledRejection", onUnhandled); warn.mock.restore(); }
+});
+
+test("touch updates live labs only", async () => {
+  const { m, advance } = setup();
+  await m.ensure(req("p1"));
+  await settle(m);
+  advance(1000);
+  m.touch("p1");
+  assert.equal(m.list()[0]!.lastActivityAt, 1_001_000);
+  await m.teardown("aaaaaaaa");
+  advance(1000);
+  m.touch("p1");
+  assert.equal(m.list()[0]!.lastActivityAt, 1_001_000);
+});
+
 test("provisioning failure downs the lab and marks failed", async () => {
   const { m, calls } = setup({ run: (c) => "kubectl" in c && c.kubectl[0] === "create" ? { ...res("", 1), stderr: "boom" } : res("ok") });
   await m.ensure(req("p1"));

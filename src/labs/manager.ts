@@ -53,7 +53,7 @@ export class LabManager {
 
   touch(problemId: string): void {
     const r = this.byProblem(problemId);
-    if (r) { r.lastActivityAt = this.now(); this.ledger.save(); }
+    if (r && isLive(r)) { r.lastActivityAt = this.now(); this.ledger.save(); }
   }
 
   ensure(req: EnsureRequest): Promise<EnsureResult> {
@@ -239,7 +239,7 @@ export class LabManager {
         await provider.down(ep, rec.labId).catch(() => {});
         this.setState(rec, "failed", (e as Error).message);
       }
-    })().finally(() => this.jobs.delete(rec.labId));
+    })().catch((e) => console.warn(`orbstack-labs: provision of lab ${rec.labId}:`, e)).finally(() => this.jobs.delete(rec.labId));
     this.jobs.set(rec.labId, { ac, done });
   }
 
