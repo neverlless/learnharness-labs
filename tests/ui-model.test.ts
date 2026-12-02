@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { editorModel, fence, inline, observationsModel } from "../src/ui/model.ts";
+import { editorModel, fence, inline, observationsModel, plainText } from "../src/ui/model.ts";
 import type { LabRecord } from "../src/types.ts";
 
 const lab = (over: Partial<LabRecord> = {}): LabRecord => ({
@@ -102,4 +102,20 @@ test("preflightMarkdown lists missing binaries and the LAN fix", async () => {
   assert.ok(md.includes("```\norb config set machines.expose_ports_to_lan false\n```"));
   assert.ok(!preflightMarkdown({ ok: true, reasons: [], bins: { docker: "/d", kubectl: "/k", k3d: "/k3", orb: "/o" }, machinesAllowed: true, templates: [] }).includes("LAN"));
   assert.match(preflightMarkdown({ ok: false, reasons: ["docker CLI not found"], bins: null, machinesAllowed: false, templates: [] }), /unavailable[\s\S]*docker CLI not found/);
+});
+
+test("taskText shows the rendered task under a Task heading, in every state", () => {
+  assert.equal(editorModel({ state: "loading" }).taskText, "");
+  const m = editorModel({ state: "busy", holder: { labId: "a", chatId: "c", template: "t" } }, { task: "Scale web to 3 replicas.\nThen check." });
+  assert.equal(m.taskText, "**Task**\n\nScale web to 3 replicas\\.\\\nThen check\\.");
+});
+
+test("taskText escapes markdown and HTML coming from a param value", () => {
+  const t = editorModel({ state: "startable" }, { task: "Create namespace <img src=x onerror=1>[x](javascript:a) `y` *z*\n# h\n- l\n    code" }).taskText;
+  const body = t.slice("**Task**\n\n".length);
+  for (const ch of ["<", ">", "[", "]", "(", ")", "`", "*", "#", "-"]) {
+    assert.ok(!new RegExp(`(^|[^\\\\])\\${ch}`).test(body), `unescaped ${ch} in ${body}`);
+  }
+  assert.ok(!/^ {4}/m.test(body), "indented code block");
+  assert.equal(plainText("a\n\n\nb"), "a\n\nb");
 });

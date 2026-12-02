@@ -4,7 +4,7 @@ import { editorModel, inline, observationsModel, type EditorAction, type LabExtr
 
 // a type alias, not an interface: the host requires payloads assignable to JsonValue
 export type LabPayload = { template: string; templateVersion: number; params: { [k: string]: JsonValue } };
-interface LabInfo { connect: string[]; hints: string[] }
+interface LabInfo { task: string; connect: string[]; hints: string[] }
 
 const LABELS: Record<EditorAction, string> = {
   start: "Start lab", takeOver: "Tear it down and start this one", reset: "Reset lab", check: "Check", hints: "Show hints",
@@ -38,7 +38,7 @@ export function mountLabEditor(ctx: PluginFrontendContext, container: HTMLElemen
     if (signal.aborted) return;
     const m = editorModel(result, extras);
     const hints = showHints && extras.hints?.length ? ["Hints:", extras.hints.map((h) => `- ${inline(h)}`).join("\n")] : [];
-    main.update({ text: [`**${m.title}**`, ...m.body, ...hints].join("\n\n") });
+    main.update({ text: [m.taskText, `**${m.title}**`, ...m.body, ...hints].filter(Boolean).join("\n\n") });
     if (result.state !== "ready") check.update({ text: "" });
     buttons?.abort();
     buttons = new AbortController();
@@ -55,8 +55,8 @@ export function mountLabEditor(ctx: PluginFrontendContext, container: HTMLElemen
   };
 
   const show = async (r: EnsureResult) => {
-    const info = r.state === "ready" ? await ctx.call<LabInfo>("labs.get", { problemId }) : undefined;
-    return { r, ex: info ? { connect: info.connect, hints: info.hints } : {} };
+    const info = await ctx.call<LabInfo>("labs.get", { problemId });
+    return { r, ex: { task: info.task, connect: info.connect, hints: info.hints } };
   };
   const apply = async (load: () => Promise<EnsureResult>) => {
     const my = ++seq;

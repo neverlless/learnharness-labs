@@ -3,12 +3,16 @@ import type { EnsureResult } from "../labs/manager.ts";
 import type { LabRecord, Observation } from "../types.ts";
 
 export type EditorAction = "start" | "takeOver" | "reset" | "check" | "hints";
-export interface EditorModel { title: string; body: string[]; actions: EditorAction[]; submission: PluginProblemSubmissionState }
-/** Extra data from labs.get for a lab: rendered learnerConnect lines and hints. */
-export interface LabExtras { connect?: string[]; hints?: string[] }
+export interface EditorModel { title: string; taskText: string; body: string[]; actions: EditorAction[]; submission: PluginProblemSubmissionState }
+/** Extra data from labs.get: rendered task, learnerConnect lines and hints. */
+export interface LabExtras { connect?: string[]; hints?: string[]; task?: string }
 
 /** Markdown-inert inline text: escapes markup and HTML, flattens newlines. */
 export const inline = (s: string): string => String(s).replace(/\s*\n\s*/g, " ").replace(/[\\`*_[\]<>&~$|!]/g, "\\$&");
+
+/** Untrusted multi-line text as inert markdown: every ASCII punctuation escaped, lines kept as hard breaks. */
+export const plainText = (s: string): string => String(s).split(/\n\s*\n/).map((para) =>
+  para.split("\n").map((l) => l.trim().replace(/[!-/:-@[-`{-~]/g, "\\$&")).filter(Boolean).join("\\\n")).filter(Boolean).join("\n\n");
 
 /** Verbatim code block; the fence is longer than any backtick run inside. */
 export function fence(s: string): string {
@@ -21,6 +25,11 @@ const EMPTY: PluginProblemSubmissionState = { status: "empty" };
 const UNREADY: PluginProblemSubmissionState = { status: "unready", value: { labId: "" } };
 
 export function editorModel(r: EnsureResult | { state: "loading" }, extras: LabExtras = {}): EditorModel {
+  const taskText = extras.task ? `**Task**\n\n${plainText(extras.task)}` : "";
+  return { taskText, ...stateModel(r, extras) };
+}
+
+function stateModel(r: EnsureResult | { state: "loading" }, extras: LabExtras): Omit<EditorModel, "taskText"> {
   switch (r.state) {
     case "loading": return { title: "Lab", body: ["Checking lab…"], actions: [], submission: EMPTY };
     case "startable": return { title: "Lab stopped", body: ["This problem's lab is no longer running."], actions: ["start"], submission: EMPTY };
@@ -36,7 +45,7 @@ export function editorModel(r: EnsureResult | { state: "loading" }, extras: LabE
   }
 }
 
-function readyModel(lab: LabRecord, { connect = [], hints }: LabExtras): EditorModel {
+function readyModel(lab: LabRecord, { connect = [], hints }: LabExtras): Omit<EditorModel, "taskText"> {
   const body: string[] = [];
   if (connect.length) body.push("Connect:", fence(connect.join("\n")));
   const links = (lab.handle?.ports ?? []).filter((p) => Number.isInteger(p.host) && p.host > 0 && p.host < 65536)
