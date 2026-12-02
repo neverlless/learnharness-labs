@@ -14,15 +14,15 @@ fs.rmSync(output, { recursive: true, force: true });
 fs.mkdirSync(output, { recursive: true });
 const common = { bundle: true, target: "es2022", minify: true, legalComments: "eof", logLevel: "warning", absWorkingDir: root };
 const frontend = await build({ ...common, entryPoints: { main: "src/main.ts" }, outdir: output, format: "esm", platform: "browser", splitting: true, chunkNames: "assets/[name]-[hash]", metafile: true });
-await build({ ...common, entryPoints: ["src/backend.ts"], outfile: path.join(output, "backend.cjs"), format: "cjs", platform: "node" });
+const backend = await build({ ...common, entryPoints: ["src/backend.ts"], outfile: path.join(output, "backend.cjs"), format: "cjs", platform: "node", metafile: true });
 for (const [from, to] of [["manifest.json", "manifest.json"], ["src/styles.css", "styles.css"], ["README.md", "README.md"], ["LICENSE", "LICENSE"]]) {
   fs.copyFileSync(path.join(root, from), path.join(output, to));
 }
 if (fs.existsSync(path.join(root, "templates"))) fs.cpSync(path.join(root, "templates"), path.join(output, "templates"), { recursive: true });
 // Keep dependency attribution and the full licenses of every JS package actually
-// included in the browser bundle. No node_modules or source tree ships at runtime.
+// included in the browser bundle or backend.cjs. No node_modules or source tree ships at runtime.
 const packages = new Map();
-for (const input of Object.keys(frontend.metafile.inputs)) {
+for (const input of [...Object.keys(frontend.metafile.inputs), ...Object.keys(backend.metafile.inputs)]) {
   if (!input.includes("node_modules/")) continue;
   let directory = path.dirname(path.resolve(root, input));
   while (directory !== path.dirname(directory)) {
