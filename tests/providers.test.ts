@@ -128,7 +128,7 @@ test("k3d up creates scoped cluster, writes and guards kubeconfig", async () => 
       "--servers-memory", "300M", "--agents-memory", "300M", "--wait"]],
     [K3D, ["kubeconfig", "get", `ll-${ID}`]],
   ]);
-  for (const c of calls) assert.deepEqual(c.opts.env, SOCK);
+  for (const c of calls) assert.deepEqual(c.opts.env, { ...SOCK, KUBECONFIG: kc });
   assert.equal(calls[0]!.opts.timeoutMs, 300000);
   assert.equal(readFileSync(kc, "utf8"), kubeconfig("https://127.0.0.1:1"));
   assert.deepEqual(h, { labId: ID, runtime: "k3d", kubeconfig: kc, shellTarget: `k3d-ll-${ID}-server-0`, ports: [{ name: "api", host: port }] });
@@ -140,9 +140,9 @@ test("k3d up fails closed on remote kubeconfig server", async () => {
 });
 
 test("k3d on ci endpoint passes no DOCKER_HOST", async () => {
-  const { ep, calls } = setup("ci", [{}, { stdout: kubeconfig("https://0.0.0.0:6443") }]);
+  const { ep, calls, labsDir } = setup("ci", [{}, { stdout: kubeconfig("https://0.0.0.0:6443") }]);
   await k3dProvider(HOME).up(ep, ctx(K3D_TPL), signal);
-  for (const c of calls) assert.equal(c.opts.env, undefined);
+  for (const c of calls) assert.deepEqual(c.opts.env, { KUBECONFIG: join(labsDir, ID, "kubeconfig") });
 });
 
 test("k3d run/down/listOwned argv", async () => {
@@ -165,6 +165,9 @@ test("k3d run/down/listOwned argv", async () => {
     [K3D, ["cluster", "list", "-o", "json"]],
   ]);
   assert.ok(!calls[0]!.opts.env || !("KUBECONFIG" in calls[0]!.opts.env));
+  // k3d never sees the default kubeconfig: delete/list rewrite whatever KUBECONFIG resolves to.
+  assert.deepEqual(calls[2]!.opts.env, { ...SOCK, KUBECONFIG: kc });
+  assert.deepEqual(calls[3]!.opts.env, { ...SOCK, KUBECONFIG: join(labsDir, ".k3d-list-kubeconfig") });
   assert.deepEqual(calls.map((c) => c.opts.timeoutMs), [7000, 7000, 120000, 30000]);
   await assert.rejects(p.run(ep, h, { in: "serverlb", argv: ["sh"] }, { timeoutMs: 1 }), /node/);
 });

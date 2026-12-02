@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -25,9 +25,12 @@ function need(bin: string | undefined, name: string): string {
 
 export function k3dProvider(home = homedir()): RuntimeProvider {
   // k3d talks to the Docker API directly, so pin it to OrbStack's socket; ci keeps the runner's default.
-  const env = (ep: Endpoint) => (ep.kind === "orbstack" ? { DOCKER_HOST: `unix://${home}/.orbstack/run/docker.sock` } : undefined);
-  const k3d = (ep: Endpoint, argv: string[], timeoutMs: number, signal?: AbortSignal) =>
-    ep.exec(need(ep.bins.k3d, "k3d"), argv, { timeoutMs, env: env(ep), signal });
+  // KUBECONFIG: `k3d cluster delete` rewrites the "default" kubeconfig regardless of create flags, so it must never be ~/.kube/config.
+  const k3d = (ep: Endpoint, kubeconfig: string, argv: string[], timeoutMs: number, signal?: AbortSignal) =>
+    ep.exec(need(ep.bins.k3d, "k3d"), argv, {
+      timeoutMs, signal,
+      env: { KUBECONFIG: kubeconfig, ...(ep.kind === "orbstack" ? { DOCKER_HOST: `unix://${home}/.orbstack/run/docker.sock` } : {}) },
+    });
   const kubeconfigPath = (ep: Endpoint, labId: string) => join(ep.labsDir, labId, "kubeconfig");
 
   return {
@@ -37,14 +40,14 @@ export function k3dProvider(home = homedir()): RuntimeProvider {
       if (!k8sVersion) throw new Error(`template ${lab.template.id} needs runtimeOptions.k8sVersion`);
       const mem = `${Math.floor(lab.template.footprint.memMiB / (servers + agents))}M`;
       const dir = labDir(ep, lab.labId);
+      const file = join(dir, "kubeconfig");
       const port = await freePort();
-      mustSucceed(await k3d(ep, [
+      mustSucceed(await k3d(ep, file, [
         "cluster", "create", name, "--servers", String(servers), "--agents", String(agents), "--api-port", `127.0.0.1:${port}`,
         "--kubeconfig-update-default=false", "--kubeconfig-switch-context=false", "--image", `rancher/k3s:${k8sVersion}`,
         "--servers-memory", mem, "--agents-memory", mem, "--wait",
       ], UP_TIMEOUT_MS, signal), "k3d cluster create");
-      const kc = mustSucceed(await k3d(ep, ["kubeconfig", "get", name], LIST_TIMEOUT_MS, signal), "k3d kubeconfig get");
-      const file = join(dir, "kubeconfig");
+      const kc = mustSucceed(await k3d(ep, file, ["kubeconfig", "get", name], LIST_TIMEOUT_MS, signal), "k3d kubeconfig get");
       writeFileSync(file, kc.stdout, { mode: 0o600 });
       assertLabKubeconfig(file, ep.labsDir, (p) => readFileSync(p, "utf8"));
       return { labId: lab.labId, runtime: "k3d", kubeconfig: file, shellTarget: `k3d-${name}-server-0`, ports: [{ name: "api", host: port }] };
@@ -62,11 +65,12 @@ export function k3dProvider(home = homedir()): RuntimeProvider {
     },
 
     async down(ep, labId) {
-      mustSucceed(await k3d(ep, ["cluster", "delete", labName(labId)], DOWN_TIMEOUT_MS), "k3d cluster delete", /no nodes found|cluster .*not found/i);
+      mustSucceed(await k3d(ep, join(labDir(ep, labId), "kubeconfig"), ["cluster", "delete", labName(labId)], DOWN_TIMEOUT_MS), "k3d cluster delete", /no nodes found|cluster .*not found/i);
     },
 
     async listOwned(ep) {
-      const r = mustSucceed(await k3d(ep, ["cluster", "list", "-o", "json"], LIST_TIMEOUT_MS), "k3d cluster list");
+      mkdirSync(ep.labsDir, { recursive: true, mode: 0o700 });
+      const r = mustSucceed(await k3d(ep, join(ep.labsDir, ".k3d-list-kubeconfig"), ["cluster", "list", "-o", "json"], LIST_TIMEOUT_MS), "k3d cluster list");
       return ownedIds((JSON.parse(r.stdout || "[]") as { name?: unknown }[]).map((c) => c?.name));
     },
   };
