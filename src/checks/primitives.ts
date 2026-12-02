@@ -27,7 +27,7 @@ async function probeHost(url: string, contains: string): Promise<Outcome> {
   try { u = new URL(url); } catch { return { ok: false, error: `invalid url ${url}` }; }
   if (u.protocol !== "http:" || u.hostname !== "127.0.0.1") return { ok: false, error: "host probes are limited to http://127.0.0.1" };
   try {
-    const body = await (await fetch(u, { signal: AbortSignal.timeout(3000) })).text();
+    const body = await (await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(3000) })).text();
     return { ok: body.includes(contains), observed: body };
   } catch (e) { return { ok: false, error: (e as Error).message }; }
 }

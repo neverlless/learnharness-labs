@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { runChecks } from "../src/checks/run.ts";
 import { PRIMITIVES } from "../src/checks/primitives.ts";
 import { loadTemplates } from "../src/spec/load.ts";
@@ -92,4 +94,19 @@ test("loadTemplates(PRIMITIVES) rejects unknown check name", () => {
   const f = join(d, "good", "lab.yaml");
   writeFileSync(f, readFileSync(f, "utf8").replace("check: k8s_api_ready", "check: bogus_check"));
   assert.throws(() => loadTemplates(d, PRIMITIVES), /unknown check "bogus_check"/);
+});
+
+const listen = (h: Parameters<typeof createServer>[1]) => new Promise<Server>((r) => { const s = createServer(h); s.listen(0, "127.0.0.1", () => r(s)); });
+const portOf = (s: Server) => (s.address() as AddressInfo).port;
+
+test("host http_probe does not follow redirects", async () => {
+  let hits = 0;
+  const target = await listen((_q, res) => { hits++; res.end("SECRET"); });
+  const redir = await listen((_q, res) => { res.writeHead(302, { location: `http://127.0.0.1:${portOf(target)}/` }); res.end("moved"); });
+  try {
+    const o = await fake(() => res()).go([{ id: "h", check: "http_probe", from: "host", url: `http://127.0.0.1:${portOf(redir)}/`, contains: "SECRET" }]);
+    assert.equal(o[0]!.ok, false);
+    assert.equal(o[0]!.observed, "moved");
+    assert.equal(hits, 0);
+  } finally { redir.close(); target.close(); }
 });
