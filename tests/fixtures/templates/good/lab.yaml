@@ -1,0 +1,26 @@
+id: good
+version: 1
+title: Expose a Deployment via a Service
+runtime: k3d
+runtimeOptions: {servers: 1, agents: 0, k8sVersion: "v1.31.5-k3s1"}
+footprint: {memMiB: 900, cpus: 1, diskMiB: 1500}
+images:
+  - nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+params:
+  replicas: {type: integer, min: 1, max: 3, default: 2}
+  port: {type: integer, enum: [80, 8080], default: 80}
+setup:
+  - kubectl: [create, ns, lab]
+  - kubectl: [-n, lab, create, deploy, web, "--image={{images.0}}", "--replicas={{replicas}}"]
+health:
+  - {id: api-up, check: k8s_api_ready}
+task: |
+  Expose deployment `web` in namespace `lab` via a Service named `web` on port {{port}}.
+learnerConnect:
+  - "export KUBECONFIG={{kubeconfig}}"
+  - "kubectl -n lab get pods"
+checks:
+  - {id: svc-exists, check: resource_exists, kind: service, ns: lab, name: web, msg: "No Service named web in lab"}
+hints: ["kubectl expose --help"]
+solution:
+  - kubectl: [-n, lab, expose, deploy, web, "--port={{port}}", --target-port=80]

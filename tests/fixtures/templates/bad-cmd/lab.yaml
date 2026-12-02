@@ -1,0 +1,16 @@
+id: bad-cmd
+version: 1
+title: Bad port
+runtime: compose
+footprint: {memMiB: 100, cpus: 1, diskMiB: 100}
+images: [nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
+params: {}
+setup:
+  - kubectl: [get, pods]
+health: []
+task: Fix it.
+learnerConnect: []
+checks: []
+hints: []
+solution: []
+

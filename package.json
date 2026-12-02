@@ -11,7 +11,8 @@
     "selftest": "node scripts/selftest.mjs"
   },
   "dependencies": {
-    "yaml": "2.8.1"
+    "yaml": "2.8.1",
+    "typebox": "1.4.3"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",
@@ -21,7 +22,6 @@
     "esbuild": "0.28.2",
     "learnharness-plugin-api": "file:.sdk",
     "tsx": "4.23.12",
-    "typebox": "1.4.3",
     "typescript": "5.9.3"
   }
 }
