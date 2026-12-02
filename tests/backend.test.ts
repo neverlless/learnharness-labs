@@ -11,6 +11,10 @@ import type { CheckReport, Endpoint, ExecResult, LabRecord } from "../src/types.
 const session = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/sessions/${n}.json`, import.meta.url), "utf8"));
 const IMAGE = "nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise<void>((r) => setImmediate(r)); };
+const waitFor = async (cond: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!cond()) { if (Date.now() > end) throw new Error("waitFor timed out"); await new Promise<void>((r) => setTimeout(r, 5)); }
+};
 const res = (code = 0, stderr = "", stdout = ""): ExecResult => ({ code, stdout, stderr, timedOut: false, truncated: false });
 const SOCK = "/Users/u/.orbstack/run/docker.sock";
 const IMAGE2 = "busybox@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -167,6 +171,7 @@ test("turn-settled and record-changed tear down inactive labs; unknown shape kee
   s.fire({ type: "record-changed", chatId: "c-dismissed" });
   s.fire({ type: "turn-settled", chatId: "c-weird" });
   s.fire({ type: "chats-changed" });
+  await waitFor(() => s.fm.calls.filter((c) => c.name === "teardownIfInactive").length >= 2);
   await flush();
   const td = s.fm.calls.filter((c) => c.name === "teardownIfInactive").map((c) => c.args);
   assert.deepEqual(td, [["c-active", "lab-1"], ["c-dismissed", null]]);
@@ -341,6 +346,8 @@ test("processSubmission, labs.get and chat events wait for the startup reconcile
   const ps = s.problem().processSubmission({ ...input(payload()), problemId: "lab-1", submission: { labId: "aaaaaaaa" }, thinking: "", signal: new AbortController().signal });
   const get = s.call("labs.get", { problemId: "lab-1" });
   s.fire({ type: "turn-settled", chatId: "c-active" });
+  // init reads settings from disk; wait for the reconcile itself instead of a fixed number of ticks
+  await waitFor(() => s.fm.names().includes("reconcile"));
   await flush();
   assert.deepEqual(s.fm.names(), ["reconcile"]);
   release();
