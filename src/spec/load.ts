@@ -94,7 +94,9 @@ function validate(dir: string, folder: string, knownChecks?: readonly string[]):
   if (t.runtime === "compose" && !t.compose) errs.push(`runtime compose requires "compose"`);
   try {
     const params = resolveParams(t, {});
-    render({ ...t, params: undefined }, { ...params, ...imageVars(t), kubeconfig: "", labId: "" });
+    const narrow = { ...params, ...imageVars(t) };
+    render({ task: t.task, solution: t.solution }, narrow);
+    render({ setup: t.setup, health: t.health, checks: t.checks, learnerConnect: t.learnerConnect, hints: t.hints }, { ...narrow, kubeconfig: "", labId: "" });
   } catch (e) { errs.push(e instanceof ParamError ? `bad param default: ${e.message}` : (e as Error).message); }
   return errs.length ? errs : t;
 }

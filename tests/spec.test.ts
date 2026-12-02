@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadTemplates, resolveParams, render, renderSolutionText, renderTask, ParamError } from "../src/spec/load.ts";
@@ -50,4 +50,13 @@ test("renderTask and renderSolutionText", () => {
   const t = good();
   assert.equal(renderTask(t, resolveParams(t, {})), "Expose deployment `web` in namespace `lab` via a Service named `web` on port 80.\n");
   assert.equal(renderSolutionText(t, resolveParams(t, { port: 8080 })), "kubectl -n lab expose deploy web --port=8080 --target-port=80");
+});
+
+test("runtime-only vars in task or solution rejected at load", () => {
+  for (const [from, to] of [["on port {{port}}", "at {{kubeconfig}}"], ["--port={{port}}", "--port={{labId}}"]] as const) {
+    const d = only("good");
+    const f = join(d, "good", "lab.yaml");
+    writeFileSync(f, readFileSync(f, "utf8").replace(from, to));
+    assert.throws(() => loadTemplates(d), /unknown template variable/);
+  }
 });
