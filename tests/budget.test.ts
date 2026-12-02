@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { admit, measureUsage, parseMemUsage, sumDockerStats, sumRunningMachines } from "../src/labs/budget.ts";
+import { admit, measureUsage, parseMemUsage, sumDockerStats, sumRunningMachines, UNLIMITED_MACHINE_ASSUMED_MIB } from "../src/labs/budget.ts";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, validateSettings } from "../src/labs/settings.ts";
 import type { Endpoint } from "../src/types.ts";
 
@@ -20,7 +20,18 @@ test("parseMemUsage units", () => {
 
 test("fixtures", () => {
   near(sumDockerStats(fx("docker-stats.txt")), 11.16 + 1228.8 + 0.5);
-  assert.equal(sumRunningMachines(fx("orb-list.json")), 4096);
+  assert.deepEqual(sumRunningMachines(fx("orb-list.json")), { mib: 4096, assumed: 0 });
+});
+
+test("running machines without a memory limit count as 2048 MiB each", () => {
+  const list = JSON.stringify([
+    { state: "running", config: { memory_limit_mib: 1024 } }, { state: "running", config: {} },
+    { state: "running", config: { memory_limit_mib: 0 } }, { state: "stopped", config: {} },
+  ]);
+  assert.deepEqual(sumRunningMachines(list), { mib: 1024 + 2 * UNLIMITED_MACHINE_ASSUMED_MIB, assumed: 2 });
+  assert.equal(UNLIMITED_MACHINE_ASSUMED_MIB, 2048);
+  const r = admit(900, { usedMiB: 7000, capMiB: 8192, freeDiskGiB: 50, assumedMachines: 2 }, S);
+  assert.ok(!r.ok && r.reason.includes("(assumed for 2 unlimited machines: 2048 MiB each)"), JSON.stringify(r));
 });
 
 const fake = (kind: "orbstack" | "ci"): { ep: Endpoint; calls: string[][] } => {
