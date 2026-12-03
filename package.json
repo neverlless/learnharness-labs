@@ -43,7 +43,7 @@
     "@types/node": "24.13.3",
     "esbuild": "0.28.2",
     "learnharness-plugin-api": "file:.sdk",
-    "tsx": "4.23.12",
+    "tsx": "4.23.15",
     "typescript": "5.9.3"
   }
 }
