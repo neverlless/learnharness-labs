@@ -19,6 +19,6 @@ jobs:
       - run: npm run build
       - name: Zip dist
         run: zip -r "labs-${GITHUB_REF_NAME}.zip" dist
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: labs-${{ github.ref_name }}.zip
